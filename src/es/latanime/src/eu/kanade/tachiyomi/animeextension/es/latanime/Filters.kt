@@ -12,12 +12,14 @@ object Filters {
             YearFilter(),
             GenreFilter(),
             LetterFilter(),
+            CategoryFilter(),
         )
 
     fun getQueryParameters(filters: AnimeFilterList): List<Pair<String, String>> = listOf(
         "fecha" to (filters.firstInstanceOrNull<YearFilter>()?.toUriPart() ?: UNSET),
         "genero" to (filters.firstInstanceOrNull<GenreFilter>()?.toUriPart() ?: UNSET),
         "letra" to (filters.firstInstanceOrNull<LetterFilter>()?.toUriPart() ?: UNSET),
+        "categoria" to (filters.firstInstanceOrNull<CategoryFilter>()?.toUriPart() ?: UNSET),
     )
 
     private const val UNSET = "false"
@@ -89,6 +91,34 @@ object Filters {
             "M" to "M", "N" to "N", "O" to "O", "P" to "P", "Q" to "Q", "R" to "R",
             "S" to "S", "T" to "T", "U" to "U", "V" to "V", "W" to "W", "X" to "X",
             "Y" to "Y", "Z" to "Z",
+        ),
+    )
+
+    // Values copied verbatim: some keep capitals, accents and spaces
+    private class CategoryFilter : UriPartFilter(
+        "Categoría",
+        arrayOf(
+            "Seleccionar" to UNSET,
+            "Anime" to "anime",
+            "Ova" to "ova",
+            "Película" to "Película",
+            "Especial" to "especial",
+            "Corto" to "corto",
+            "Ona" to "ona",
+            "Donghua" to "donghua",
+            "Sin Censura" to "sin-censura",
+            "PREESTRENO" to "preestreno",
+            "Pelicula 1080p" to "pelicula-1080p",
+            "Latino" to "latino",
+            "Pelicula Latino" to "Película Latino",
+            "Castellano" to "castellano",
+            "Pelicula Castellano" to "Película Castellano",
+            "Ova Latino" to "ova-latino",
+            "Ova Castellano" to "ova-castellano",
+            "Latino Sin Censura" to "latino-sin-censura",
+            "Live Action" to "live-action",
+            "Cartoon" to "Cartoon",
+            "Catalán" to "catalan",
         ),
     )
 
