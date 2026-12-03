@@ -116,13 +116,21 @@ abstract class Latanime :
 
     private fun parseDetails(document: Document, anime: SAnime): SAnime = SAnime.create().apply {
         url = anime.url
-        title = document.selectFirst(DETAIL_TITLE_SELECTOR)!!.text()
+        title = document.selectFirst(DETAIL_TITLE_SELECTOR)?.text()
+            ?.takeIf { it.isNotEmpty() } ?: anime.title
         thumbnail_url = anime.thumbnail_url
-        description = document.selectFirst(DETAIL_DESCRIPTION_SELECTOR)?.text()
-            ?.takeIf { it.isNotEmpty() } ?: anime.description
+        description = buildString {
+            document.selectFirst(DETAIL_DESCRIPTION_SELECTOR)?.text()
+                ?.takeIf { it.isNotEmpty() }?.let { append(it) }
+            document.selectFirst(DETAIL_ALT_TITLE_SELECTOR)?.text()
+                ?.takeIf { it.isNotEmpty() }?.let {
+                    if (isNotEmpty()) append("\n\n")
+                    append(it)
+                }
+        }.takeIf { it.isNotEmpty() } ?: anime.description
         genre = document.select(DETAIL_GENRE_SELECTOR).joinToString { it.text() }
             .takeIf { it.isNotEmpty() } ?: anime.genre
-        status = parseStatus(document.selectFirst(DETAIL_STATUS_SELECTOR)?.ownText().orEmpty())
+        status = parseStatus(document.selectFirst(DETAIL_STATUS_SELECTOR))
             .takeIf { it != SAnime.UNKNOWN } ?: anime.status
         initialized = true
     }
@@ -130,8 +138,8 @@ abstract class Latanime :
     private fun parseEpisodes(document: Document): List<SEpisode> {
         val elements = document.select(EPISODE_SELECTOR)
         if (elements.isEmpty()) {
-            // Pre-release entries render the details page with no episodes yet
-            if (document.selectFirst(DETAIL_TITLE_SELECTOR) != null) return emptyList()
+            // Pre-release entries render the chapter heading with no episodes yet
+            if (document.selectFirst(EPISODE_HEADING_SELECTOR) != null) return emptyList()
             throw Exception("Could not find the episode list. Check if there are any in WebView.")
         }
         return elements.mapNotNull { element ->
@@ -158,9 +166,8 @@ abstract class Latanime :
     }
 
     override fun List<Hoster>.sortHosters(): List<Hoster> {
-        // Ignore a blank value stored by an earlier build
         val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
-            .ifEmpty { PREF_SERVER_DEFAULT }
+        if (server.isEmpty()) return this
         return sortedByDescending { it.hosterName == server }
     }
 
@@ -201,8 +208,8 @@ abstract class Latanime :
         screen.addListPreference(
             key = PREF_SERVER_KEY,
             title = "Preferred server",
-            entries = SERVER_NAMES,
-            entryValues = SERVER_NAMES,
+            entries = SERVER_ENTRIES,
+            entryValues = SERVER_VALUES,
             default = PREF_SERVER_DEFAULT,
             summary = "%s",
         )
@@ -232,11 +239,13 @@ abstract class Latanime :
         img.absUrl("data-src").takeIf { it.isNotEmpty() } ?: img.absUrl("src")
     }?.takeIf { value -> value.isNotEmpty() && PLACEHOLDER_IMAGES.none { value.endsWith(it) } }
 
-    private fun parseStatus(value: String): Int {
-        val status = value.lowercase()
+    // The state lives in the class: btn-estado estreno / btn-estado finalizado
+    private fun parseStatus(element: Element?): Int {
+        val value = element?.let { it.className() + " " + it.ownText() }?.lowercase().orEmpty()
         return when {
-            "emis" in status -> SAnime.ONGOING
-            "finaliz" in status -> SAnime.COMPLETED
+            "preestreno" in value -> SAnime.UNKNOWN
+            "finaliz" in value -> SAnime.COMPLETED
+            "estreno" in value || "emis" in value -> SAnime.ONGOING
             else -> SAnime.UNKNOWN
         }
     }
@@ -275,17 +284,19 @@ abstract class Latanime :
         private const val NEXT_PAGE_SELECTOR = "ul.pagination > li.active ~ li:has(a)"
         private const val LATEST_SELECTOR = "article > a[href*=/ver/]"
         private const val LATEST_TITLE_SELECTOR = "div.info > h3"
-        private const val DETAIL_TITLE_SELECTOR = "div.row > div > h2"
+        private const val DETAIL_TITLE_SELECTOR = "h1"
+        private const val DETAIL_ALT_TITLE_SELECTOR = "p.fs-6"
+        private const val DETAIL_DESCRIPTION_SELECTOR = "p.my-2"
         private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
-        private const val DETAIL_DESCRIPTION_SELECTOR = "div.row > div > p.my-2"
-        private const val DETAIL_STATUS_SELECTOR = "button.btn-estado"
+        private const val DETAIL_STATUS_SELECTOR = "button.btn-estado:not(#follow_d)"
+        private const val EPISODE_HEADING_SELECTOR = "h2.caph3"
         private const val EPISODE_SELECTOR = "a[href*=/ver/]"
         private const val SERVER_SELECTOR = "li#play-video > a.play-video"
 
         private val PLACEHOLDER_IMAGES = listOf("/img/anime.png", "/img/capblank.png")
 
-                private const val PREF_SERVER_KEY = "preferred_server"
-        private const val PREF_SERVER_DEFAULT = "Voe"
+        private const val PREF_SERVER_KEY = "preferred_server"
+        private const val PREF_SERVER_DEFAULT = ""
         private val SERVER_NAMES = listOf(
             "DoodStream", "Hexload", "Savefiles", "Mega", "MixDrop", "Voe", "Mp4upload",
             "FileMoon", "Okru", "StreamWish", "VidGuard", "Uqload", "YourUpload",
