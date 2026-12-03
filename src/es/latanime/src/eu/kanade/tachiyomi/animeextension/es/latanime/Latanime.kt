@@ -4,6 +4,7 @@ import android.util.Base64
 import androidx.preference.PreferenceScreen
 import aniyomi.lib.doodextractor.DoodExtractor
 import aniyomi.lib.filemoonextractor.FilemoonExtractor
+import aniyomi.lib.megaextractor.MegaExtractor
 import aniyomi.lib.mixdropextractor.MixDropExtractor
 import aniyomi.lib.mp4uploadextractor.Mp4uploadExtractor
 import aniyomi.lib.okruextractor.OkruExtractor
@@ -52,6 +53,7 @@ abstract class Latanime :
     private val streamWishExtractor by lazy { StreamWishExtractor(client, headers) }
     private val vidGuardExtractor by lazy { VidGuardExtractor(client) }
     private val mixDropExtractor by lazy { MixDropExtractor(client) }
+    private val megaExtractor by lazy { MegaExtractor(client, headers) }
     private val universalExtractor by lazy { UniversalExtractor(client) }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage = client.get("$baseUrl/emision?p=$page", headers)
@@ -97,7 +99,8 @@ abstract class Latanime :
             ?.takeIf { it.isNotEmpty() } ?: anime.description
         genre = document.select(DETAIL_GENRE_SELECTOR).joinToString { it.text() }
             .takeIf { it.isNotEmpty() } ?: anime.genre
-        status = anime.status
+        status = parseStatus(document.selectFirst(DETAIL_STATUS_SELECTOR)?.ownText().orEmpty())
+            .takeIf { it != SAnime.UNKNOWN } ?: anime.status
         initialized = true
     }
 
@@ -127,16 +130,15 @@ abstract class Latanime :
         return document.select(SERVER_SELECTOR).mapNotNull { element ->
             val encoded = element.attr("data-player").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val url = embedUrl(encoded) ?: return@mapNotNull null
-            val label = element.ownText().takeIf { it.isNotEmpty() } ?: url.toHttpUrl().host
-            Hoster(hosterUrl = url, hosterName = label)
+            Hoster(hosterUrl = url, hosterName = url.toHttpUrl().host.removePrefix("www."))
         }.distinctBy { it.hosterUrl }
     }
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val url = hoster.hosterUrl
         val prefix = "${hoster.hosterName} - "
-        // Dispatch by url; the site's own label is only a fallback for opaque redirect urls
-        return when (serverFamily(url) ?: serverFamily(hoster.hosterName)) {
+        // The site's server labels are stale, so dispatch on the embed url alone
+        return when (serverFamily(url)) {
             "voe" -> voeExtractor.videosFromUrl(url, prefix)
             "okru" -> okruExtractor.videosFromUrl(url, prefix)
             "filemoon" -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
@@ -147,7 +149,9 @@ abstract class Latanime :
             "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$prefix$it" })
             "vidguard" -> vidGuardExtractor.videosFromUrl(url, prefix = prefix)
             "mixdrop" -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
-            else -> universalExtractor.videosFromUrl(url, headers, prefix = prefix)
+            "mega" -> megaExtractor.videosFromUrl(url, prefix)
+            // UniversalExtractor labels the video with the host itself
+            else -> universalExtractor.videosFromUrl(url, headers)
         }.distinctBy { it.videoUrl }
     }
 
@@ -185,9 +189,18 @@ abstract class Latanime :
         thumbnail_url = element.selectFirst("img")?.absUrl("src")?.takeIf { it.isNotEmpty() }
     }
 
-    private fun serverFamily(value: String): String? {
-        val haystack = value.lowercase()
-        return SERVER_FAMILIES.firstOrNull { (_, tokens) -> tokens.any { it in haystack } }?.first
+    private fun parseStatus(value: String): Int {
+        val status = value.lowercase()
+        return when {
+            "emis" in status -> SAnime.ONGOING
+            "finaliz" in status -> SAnime.COMPLETED
+            else -> SAnime.UNKNOWN
+        }
+    }
+
+    private fun serverFamily(url: String): String? {
+        val host = url.toHttpUrl().host.lowercase()
+        return SERVER_FAMILIES.firstOrNull { (_, tokens) -> tokens.any { it in host } }?.first
     }
 
     // data-player holds a base64 url, occasionally a full iframe tag
@@ -212,6 +225,7 @@ abstract class Latanime :
         private const val DETAIL_TITLE_SELECTOR = "div.row > div > h2"
         private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
         private const val DETAIL_DESCRIPTION_SELECTOR = "div.row > div > p.my-2"
+        private const val DETAIL_STATUS_SELECTOR = "button.btn-estado"
         private const val EPISODE_SELECTOR = "div.row > div > div.row > div > a[href*=/ver/]"
         private const val SERVER_SELECTOR = "li#play-video > a.play-video"
 
@@ -235,7 +249,7 @@ abstract class Latanime :
             "uqload" to listOf("uqload"),
             "doodstream" to listOf(
                 "doodstream", "dood.", "ds2play", "dsvplay", "doods.", "ds2video",
-                "dooood", "d000d", "d0000d",
+                "dooood", "d000d", "d0000d", "playmogo", "myvidplay", "vidply", "doply",
             ),
             "yourupload" to listOf("yourupload"),
             "streamwish" to listOf(
@@ -244,6 +258,7 @@ abstract class Latanime :
             ),
             "vidguard" to listOf("vembed", "guard", "listeamed", "bembed", "vgfplay"),
             "mixdrop" to listOf("mixdrop", "mxdrop"),
+            "mega" to listOf("mega.nz", "mega.co.nz"),
         )
     }
 }
