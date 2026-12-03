@@ -158,8 +158,9 @@ abstract class Latanime :
     }
 
     override fun List<Hoster>.sortHosters(): List<Hoster> {
+        // Ignore a blank value stored by an earlier build
         val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
-        if (server.isEmpty()) return this
+            .ifEmpty { PREF_SERVER_DEFAULT }
         return sortedByDescending { it.hosterName == server }
     }
 
@@ -200,8 +201,8 @@ abstract class Latanime :
         screen.addListPreference(
             key = PREF_SERVER_KEY,
             title = "Preferred server",
-            entries = SERVER_ENTRIES,
-            entryValues = SERVER_VALUES,
+            entries = SERVER_NAMES,
+            entryValues = SERVER_NAMES,
             default = PREF_SERVER_DEFAULT,
             summary = "%s",
         )
@@ -283,8 +284,8 @@ abstract class Latanime :
 
         private val PLACEHOLDER_IMAGES = listOf("/img/anime.png", "/img/capblank.png")
 
-        private const val PREF_SERVER_KEY = "preferred_server"
-        private const val PREF_SERVER_DEFAULT = ""
+                private const val PREF_SERVER_KEY = "preferred_server"
+        private const val PREF_SERVER_DEFAULT = "Voe"
         private val SERVER_NAMES = listOf(
             "DoodStream", "Hexload", "Savefiles", "Mega", "MixDrop", "Voe", "Mp4upload",
             "FileMoon", "Okru", "StreamWish", "VidGuard", "Uqload", "YourUpload",
