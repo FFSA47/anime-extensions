@@ -39,7 +39,7 @@ abstract class Latanime :
     AniSource(),
     ConfigurableAnimeSource {
 
-    override val supportsLatest = false
+    override val supportsLatest = true
 
     private val preferences by getPreferencesLazy()
 
@@ -56,8 +56,31 @@ abstract class Latanime :
     private val megaExtractor by lazy { MegaExtractor(client, headers) }
     private val universalExtractor by lazy { UniversalExtractor(client) }
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage = client.get("$baseUrl/emision?p=$page", headers)
+    override suspend fun getPopularAnime(page: Int): AnimesPage = client.get("$baseUrl/animes?p=$page", headers)
         .use { it.asJsoup().toAnimesPage() }
+
+    override suspend fun getLatestUpdates(page: Int): AnimesPage {
+        // The home page feed is a single block with no pagination
+        if (page > 1) return AnimesPage(emptyList(), false)
+        val document = client.get(baseUrl, headers).use { it.asJsoup() }
+        val animes = document.select(LATEST_SELECTOR).mapNotNull { element ->
+            val url = element.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
+            val segments = url.pathSegments
+            if (segments.firstOrNull() != "ver") return@mapNotNull null
+            val slug = segments.getOrNull(1)
+                ?.let { EPISODE_SUFFIX_REGEX.replace(it, "") }
+                ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val heading = element.selectFirst(LATEST_TITLE_SELECTOR)!!.text()
+            val title = EPISODE_PREFIX_REGEX.replace(heading, "")
+                .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            SAnime.create().apply {
+                this.url = "/anime/$slug"
+                this.title = title
+                thumbnail_url = element.imageUrl()
+            }
+        }.distinctBy { it.url }
+        return AnimesPage(animes, false)
+    }
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         val url = if (query.isNotBlank()) {
@@ -115,7 +138,7 @@ abstract class Latanime :
             val path = element.absUrl("href").toHttpUrlOrNull()?.encodedPath ?: return@mapNotNull null
             val name = element.text().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val number = EPISODE_TITLE_REGEX.find(name)?.groupValues?.get(1)
-                ?: EPISODE_URL_REGEX.find(path)?.groupValues?.get(1)
+                ?: EPISODE_SUFFIX_REGEX.find(path)?.groupValues?.get(1)
             val episodeNumber = number?.toFloatOrNull() ?: return@mapNotNull null
             SEpisode.create().apply {
                 setUrlWithoutDomain(path)
@@ -130,15 +153,21 @@ abstract class Latanime :
         return document.select(SERVER_SELECTOR).mapNotNull { element ->
             val encoded = element.attr("data-player").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val url = embedUrl(encoded) ?: return@mapNotNull null
-            Hoster(hosterUrl = url, hosterName = url.toHttpUrl().host.removePrefix("www."))
+            Hoster(hosterUrl = url, hosterName = serverLabel(url.toHttpUrl().host))
         }.distinctBy { it.hosterUrl }
+    }
+
+    override fun List<Hoster>.sortHosters(): List<Hoster> {
+        val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
+        if (server.isEmpty()) return this
+        return sortedByDescending { it.hosterName == server }
     }
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val url = hoster.hosterUrl
         val prefix = "${hoster.hosterName} - "
-        // The site's server labels are stale, so dispatch on the embed url alone
-        return when (serverFamily(url)) {
+        // The site's server labels are stale, so dispatch on the embed host alone
+        return when (serverFamily(url.toHttpUrl().host)) {
             "voe" -> voeExtractor.videosFromUrl(url, prefix)
             "okru" -> okruExtractor.videosFromUrl(url, prefix)
             "filemoon" -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
@@ -169,6 +198,14 @@ abstract class Latanime :
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         screen.addListPreference(
+            key = PREF_SERVER_KEY,
+            title = "Preferred server",
+            entries = SERVER_ENTRIES,
+            entryValues = SERVER_VALUES,
+            default = PREF_SERVER_DEFAULT,
+            summary = "%s",
+        )
+        screen.addListPreference(
             key = PREF_QUALITY_KEY,
             title = "Preferred quality",
             entries = PREF_QUALITY_ENTRIES,
@@ -186,11 +223,13 @@ abstract class Latanime :
     private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
         setUrlWithoutDomain(element.selectFirst(ANIME_LINK_SELECTOR)!!.absUrl("href"))
         title = element.selectFirst(ANIME_TITLE_SELECTOR)!!.text()
-        // lozad keeps the real cover in data-src and a placeholder in src
-        thumbnail_url = element.selectFirst("img")?.let { img ->
-            img.absUrl("data-src").takeIf { it.isNotEmpty() } ?: img.absUrl("src")
-        }?.takeIf { it.isNotEmpty() && !it.endsWith(PLACEHOLDER_IMAGE) }
+        thumbnail_url = element.imageUrl()
     }
+
+    // lozad keeps the real image in data-src and a placeholder in src
+    private fun Element.imageUrl(): String? = selectFirst("img")?.let { img ->
+        img.absUrl("data-src").takeIf { it.isNotEmpty() } ?: img.absUrl("src")
+    }?.takeIf { url -> url.isNotEmpty() && PLACEHOLDER_IMAGES.none { url.endsWith(it) } }
 
     private fun parseStatus(value: String): Int {
         val status = value.lowercase()
@@ -201,9 +240,16 @@ abstract class Latanime :
         }
     }
 
-    private fun serverFamily(url: String): String? {
-        val host = url.toHttpUrl().host.lowercase()
-        return SERVER_FAMILIES.firstOrNull { (_, tokens) -> tokens.any { it in host } }?.first
+    private fun serverFamily(host: String): String? {
+        val value = host.lowercase()
+        return SERVER_FAMILIES.firstOrNull { (_, tokens) -> tokens.any { it in value } }?.first
+    }
+
+    // Mirrors rotate, so the preference stores the family rather than the domain
+    private fun serverLabel(host: String): String {
+        val value = host.lowercase().removePrefix("www.")
+        return SERVER_LABELS[serverFamily(value)]
+            ?: value.substringBefore(".").replaceFirstChar { it.titlecase() }
     }
 
     // data-player holds a base64 url, occasionally a full iframe tag
@@ -226,13 +272,23 @@ abstract class Latanime :
         private const val ANIME_LINK_SELECTOR = "a[href*=/anime/]"
         private const val ANIME_TITLE_SELECTOR = "div.seriedetails > h2, div.seriedetails > h3"
         private const val NEXT_PAGE_SELECTOR = "ul.pagination > li.active ~ li:has(a)"
-        private const val PLACEHOLDER_IMAGE = "/img/anime.png"
-        private const val DETAIL_TITLE_SELECTOR = "div.row > div > h2"
-        private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
+        private const val LATEST_SELECTOR = "article > a[href*=/ver/]"
+        private const val LATEST_TITLE_SELECTOR = "div.info > h3"        private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
         private const val DETAIL_DESCRIPTION_SELECTOR = "div.row > div > p.my-2"
         private const val DETAIL_STATUS_SELECTOR = "button.btn-estado"
         private const val EPISODE_SELECTOR = "a[href*=/ver/]"
         private const val SERVER_SELECTOR = "li#play-video > a.play-video"
+
+        private val PLACEHOLDER_IMAGES = listOf("/img/anime.png", "/img/capblank.png")
+
+        private const val PREF_SERVER_KEY = "preferred_server"
+        private const val PREF_SERVER_DEFAULT = ""
+        private val SERVER_NAMES = listOf(
+            "DoodStream", "Hexload", "Savefiles", "Mega", "MixDrop", "Voe", "Mp4upload",
+            "FileMoon", "Okru", "StreamWish", "VidGuard", "Uqload", "YourUpload",
+        )
+        private val SERVER_ENTRIES = listOf("Default") + SERVER_NAMES
+        private val SERVER_VALUES = listOf("") + SERVER_NAMES
 
         private const val PREF_QUALITY_KEY = "preferred_quality"
         private const val PREF_QUALITY_DEFAULT = "1080"
@@ -240,8 +296,23 @@ abstract class Latanime :
         private val PREF_QUALITY_VALUES = listOf("1080", "720", "480", "360", "240")
 
         private val EPISODE_TITLE_REGEX = Regex("""Cap[ií]tulo\s+(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
-        private val EPISODE_URL_REGEX = Regex("""-episodio-(\d+(?:\.\d+)?)""")
+        private val EPISODE_SUFFIX_REGEX = Regex("""-episodio-(\d+(?:\.\d+)?)$""")
+        private val EPISODE_PREFIX_REGEX = Regex("""^Episodio\s+[\d.]+\s*-\s*""", RegexOption.IGNORE_CASE)
         private val RESOLUTION_REGEX = Regex("""(\d{3,4})p""")
+
+        private val SERVER_LABELS = mapOf(
+            "doodstream" to "DoodStream",
+            "mega" to "Mega",
+            "mixdrop" to "MixDrop",
+            "voe" to "Voe",
+            "mp4upload" to "Mp4upload",
+            "filemoon" to "FileMoon",
+            "okru" to "Okru",
+            "streamwish" to "StreamWish",
+            "vidguard" to "VidGuard",
+            "uqload" to "Uqload",
+            "yourupload" to "YourUpload",
+        )
 
         private val SERVER_FAMILIES = listOf(
             "voe" to listOf(
