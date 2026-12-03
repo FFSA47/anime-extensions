@@ -64,18 +64,18 @@ abstract class Latanime :
         if (page > 1) return AnimesPage(emptyList(), false)
         val document = client.get(baseUrl, headers).use { it.asJsoup() }
         val animes = document.select(LATEST_SELECTOR).mapNotNull { element ->
-            val url = element.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
-            val segments = url.pathSegments
+            val episodeUrl = element.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
+            val segments = episodeUrl.pathSegments
             if (segments.firstOrNull() != "ver") return@mapNotNull null
             val slug = segments.getOrNull(1)
                 ?.let { EPISODE_SUFFIX_REGEX.replace(it, "") }
                 ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val heading = element.selectFirst(LATEST_TITLE_SELECTOR)!!.text()
-            val title = EPISODE_PREFIX_REGEX.replace(heading, "")
+            val animeTitle = EPISODE_PREFIX_REGEX.replace(heading, "")
                 .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             SAnime.create().apply {
-                this.url = "/anime/$slug"
-                this.title = title
+                url = "/anime/$slug"
+                title = animeTitle
                 thumbnail_url = element.imageUrl()
             }
         }.distinctBy { it.url }
@@ -136,13 +136,13 @@ abstract class Latanime :
         }
         return elements.mapNotNull { element ->
             val path = element.absUrl("href").toHttpUrlOrNull()?.encodedPath ?: return@mapNotNull null
-            val name = element.text().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val number = EPISODE_TITLE_REGEX.find(name)?.groupValues?.get(1)
+            val episodeName = element.text().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val number = EPISODE_TITLE_REGEX.find(episodeName)?.groupValues?.get(1)
                 ?: EPISODE_SUFFIX_REGEX.find(path)?.groupValues?.get(1)
             val episodeNumber = number?.toFloatOrNull() ?: return@mapNotNull null
             SEpisode.create().apply {
                 setUrlWithoutDomain(path)
-                this.name = name
+                name = episodeName
                 episode_number = episodeNumber
             }
         }.distinctBy { it.url }.sortedByDescending { it.episode_number }
@@ -152,8 +152,8 @@ abstract class Latanime :
         val document = client.get("$baseUrl${episode.url}", headers).use { it.asJsoup() }
         return document.select(SERVER_SELECTOR).mapNotNull { element ->
             val encoded = element.attr("data-player").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val url = embedUrl(encoded) ?: return@mapNotNull null
-            Hoster(hosterUrl = url, hosterName = serverLabel(url.toHttpUrl().host))
+            val embed = embedUrl(encoded) ?: return@mapNotNull null
+            Hoster(hosterUrl = embed, hosterName = serverLabel(embed.toHttpUrl().host))
         }.distinctBy { it.hosterUrl }
     }
 
@@ -229,7 +229,7 @@ abstract class Latanime :
     // lozad keeps the real image in data-src and a placeholder in src
     private fun Element.imageUrl(): String? = selectFirst("img")?.let { img ->
         img.absUrl("data-src").takeIf { it.isNotEmpty() } ?: img.absUrl("src")
-    }?.takeIf { url -> url.isNotEmpty() && PLACEHOLDER_IMAGES.none { url.endsWith(it) } }
+    }?.takeIf { value -> value.isNotEmpty() && PLACEHOLDER_IMAGES.none { value.endsWith(it) } }
 
     private fun parseStatus(value: String): Int {
         val status = value.lowercase()
@@ -274,6 +274,7 @@ abstract class Latanime :
         private const val NEXT_PAGE_SELECTOR = "ul.pagination > li.active ~ li:has(a)"
         private const val LATEST_SELECTOR = "article > a[href*=/ver/]"
         private const val LATEST_TITLE_SELECTOR = "div.info > h3"
+        private const val DETAIL_TITLE_SELECTOR = "div.row > div > h2"
         private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
         private const val DETAIL_DESCRIPTION_SELECTOR = "div.row > div > p.my-2"
         private const val DETAIL_STATUS_SELECTOR = "button.btn-estado"
