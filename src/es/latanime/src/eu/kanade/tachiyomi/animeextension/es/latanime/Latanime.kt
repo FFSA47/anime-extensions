@@ -122,7 +122,7 @@ abstract class Latanime :
                 this.name = name
                 episode_number = episodeNumber
             }
-        }.sortedByDescending { it.episode_number }
+        }.distinctBy { it.url }.sortedByDescending { it.episode_number }
     }
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
@@ -185,8 +185,11 @@ abstract class Latanime :
 
     private fun animeFromElement(element: Element): SAnime = SAnime.create().apply {
         setUrlWithoutDomain(element.selectFirst(ANIME_LINK_SELECTOR)!!.absUrl("href"))
-        title = element.selectFirst("div.seriedetails > h3")!!.text()
-        thumbnail_url = element.selectFirst("img")?.absUrl("src")?.takeIf { it.isNotEmpty() }
+        title = element.selectFirst(ANIME_TITLE_SELECTOR)!!.text()
+        // lozad keeps the real cover in data-src and a placeholder in src
+        thumbnail_url = element.selectFirst("img")?.let { img ->
+            img.absUrl("data-src").takeIf { it.isNotEmpty() } ?: img.absUrl("src")
+        }?.takeIf { it.isNotEmpty() && !it.endsWith(PLACEHOLDER_IMAGE) }
     }
 
     private fun parseStatus(value: String): Int {
@@ -221,12 +224,14 @@ abstract class Latanime :
     companion object {
         private const val ANIME_SELECTOR = "div.row > div:has(a[href*=/anime/])"
         private const val ANIME_LINK_SELECTOR = "a[href*=/anime/]"
+        private const val ANIME_TITLE_SELECTOR = "div.seriedetails > h2, div.seriedetails > h3"
         private const val NEXT_PAGE_SELECTOR = "ul.pagination > li.active ~ li:has(a)"
+        private const val PLACEHOLDER_IMAGE = "/img/anime.png"
         private const val DETAIL_TITLE_SELECTOR = "div.row > div > h2"
         private const val DETAIL_GENRE_SELECTOR = "a[href*=/genero/]"
         private const val DETAIL_DESCRIPTION_SELECTOR = "div.row > div > p.my-2"
         private const val DETAIL_STATUS_SELECTOR = "button.btn-estado"
-        private const val EPISODE_SELECTOR = "div.row > div > div.row > div > a[href*=/ver/]"
+        private const val EPISODE_SELECTOR = "a[href*=/ver/]"
         private const val SERVER_SELECTOR = "li#play-video > a.play-video"
 
         private const val PREF_QUALITY_KEY = "preferred_quality"
