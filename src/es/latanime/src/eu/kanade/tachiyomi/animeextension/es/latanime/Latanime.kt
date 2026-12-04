@@ -331,8 +331,14 @@ abstract class Latanime :
 
         private val SERVER_FAMILIES = listOf(
             "voe" to listOf(
-                "voe", "tubelessceliolymph", "simpulumlamerop", "urochsunloath",
-                "nathanfromsubject", "yip.", "metagnathtuggers", "donaldlineelse",
+                "voe",
+                "tubelessceliolymph",
+                "simpulumlamerop",
+                "urochsunloath",
+                "nathanfromsubject",
+                "yip.",
+                "metagnathtuggers",
+                "donaldlineelse",
             ),
             "okru" to listOf("ok.ru", "okru"),
             "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im", "byse"),
