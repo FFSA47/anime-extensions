@@ -24,6 +24,10 @@ abstract class VeoHentai : AniSource() {
 
     override val supportsLatest = true
 
+    private val dateFormat = SimpleDateFormat("d MMM yyyy", Locale("es")).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+
     override suspend fun getPopularAnime(page: Int): AnimesPage =
         client.get("$baseUrl/explorar/?orden=vistas&pagina=$page", headers)
             .use { it.asJsoup().toAnimesPage() }
