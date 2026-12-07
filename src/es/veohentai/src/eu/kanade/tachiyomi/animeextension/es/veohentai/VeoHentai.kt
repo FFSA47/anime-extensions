@@ -109,55 +109,81 @@ abstract class VeoHentai : AniSource() {
     )
 
 
-    override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
-        val episodeUrl = "$baseUrl${episode.url}"
-        val document = client.get(episodeUrl, headers).use { it.asJsoup() }
+override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
+    val episodeUrl = "$baseUrl${episode.url}"
+    val document = client.get(episodeUrl, headers).use { it.asJsoup() }
 
-        val frame = document.selectFirst(".episode-player iframe")
-            ?: document.select("iframe[src]").firstOrNull { it.absUrl("src").startsWith("http") }
-        val playerPageUrl = frame?.absUrl("src")?.takeIf { it.isNotEmpty() && !it.startsWith("about") }
-            ?: return emptyList()
-        val playerHost = playerPageUrl.toHttpUrlOrNull()?.host ?: return emptyList()
-
-        val playerHeaders = headers.newBuilder()
-            .set("Referer", "$episodeUrl")
-            .build()
-
-        val docPlayer = client.get(playerPageUrl, playerHeaders).use { it.asJsoup() }
-        val dataId = docPlayer.selectFirst("li[data-id]")?.attr("data-id") ?: return emptyList()
-        val playerPhpUrl = if (dataId.startsWith("http")) dataId else "https://$playerHost$dataId"
-        val dataIdUrl = playerPhpUrl.toHttpUrlOrNull() ?: return emptyList()
-
-        val subs = dataIdUrl.queryParameter("s")?.decodeBase64()
-            ?.takeIf { it.startsWith("http") }
-            ?.let { listOf(Track(it, "Español")) }
-            ?: emptyList()
-
-        val docServer = client.get(playerPhpUrl, playerHeaders).use { it.asJsoup() }
-        val raw = docServer.html().replace("\\/", "/")
-        val videos = STREAM_REGEX.findAll(raw)
-            .map { it.value }
-            .distinct()
-            .map { url ->
-                Video(
-                    videoUrl = url,
-                    videoTitle = "VeoHentai",
-                    headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
-                    subtitleTracks = subs,
-                )
-            }
-            .toList()
-
-        if (videos.isEmpty()) return emptyList()
-
-        return listOf(
-            Hoster(
-                hosterUrl = episode.url,
-                hosterName = "VeoHentai",
-                videoList = videos,
-            ),
-        )
+    val frame = document.selectFirst(".episode-player iframe")
+        ?: document.select("iframe[src]").firstOrNull { it.absUrl("src").startsWith("http") }
+    
+    if (frame == null) {
+        throw Exception("NO SE ENCONTRÓ IFRAME en $episodeUrl")
     }
+
+    val playerPageUrl = frame.absUrl("src").takeIf { it.isNotEmpty() && !it.startsWith("about") }
+    if (playerPageUrl == null) {
+        throw Exception("IFRAME SIN SRC VÁLIDO")
+    }
+
+    val playerHost = playerPageUrl.toHttpUrlOrNull()?.host
+    if (playerHost == null) {
+        throw Exception("NO SE PUDO PARSEAR HOST de: $playerPageUrl")
+    }
+
+    val playerHeaders = headers.newBuilder()
+        .set("Referer", "$episodeUrl")
+        .build()
+
+    val docPlayer = client.get(playerPageUrl, playerHeaders).use { it.asJsoup() }
+    
+    val liDataId = docPlayer.selectFirst("li[data-id]")
+    
+    if (liDataId == null) {
+        throw Exception("NO SE ENCONTRÓ li[data-id] en $playerPageUrl\n\nHTML (primeros 2000 chars):\n${docPlayer.html().take(2000)}")
+    }
+
+    val dataId = liDataId.attr("data-id")
+    val playerPhpUrl = if (dataId.startsWith("http")) dataId else "https://$playerHost$dataId"
+    val dataIdUrl = playerPhpUrl.toHttpUrlOrNull()
+    
+    if (dataIdUrl == null) {
+        throw Exception("NO SE PUDO PARSEAR dataIdUrl de: $playerPhpUrl")
+    }
+
+    val subs = dataIdUrl.queryParameter("s")?.decodeBase64()
+        ?.takeIf { it.startsWith("http") }
+        ?.let { listOf(Track(it, "Español")) }
+        ?: emptyList()
+
+    val docServer = client.get(playerPhpUrl, playerHeaders).use { it.asJsoup() }
+    val raw = docServer.html().replace("\\/", "/")
+    
+    val matches = STREAM_REGEX.findAll(raw).toList()
+    
+    if (matches.isEmpty()) {
+        throw Exception("NO SE ENCONTRARON VIDEOS en $playerPhpUrl\n\nHTML (primeros 2000 chars):\n${raw.take(2000)}")
+    }
+
+    val videos = matches
+        .map { it.value }
+        .distinct()
+        .map { url ->
+            Video(
+                videoUrl = url,
+                videoTitle = "VeoHentai",
+                headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
+                subtitleTracks = subs,
+            )
+        }
+
+    return listOf(
+        Hoster(
+            hosterUrl = episode.url,
+            hosterName = "VeoHentai",
+            videoList = videos,
+        ),
+    )
+}
 
 override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoList.orEmpty()
 
