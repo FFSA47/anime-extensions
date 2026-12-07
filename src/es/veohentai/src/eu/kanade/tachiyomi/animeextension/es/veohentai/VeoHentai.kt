@@ -1,5 +1,11 @@
 package eu.kanade.tachiyomi.animeextension.es.veohentai
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import android.util.Base64
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
@@ -119,38 +125,64 @@ override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
 
     val docPlayer = client.get(playerPageUrl, playerHeaders).use { it.asJsoup() }
     val dataId = docPlayer.selectFirst("li[data-id]")?.attr("data-id") ?: return emptyList()
+    
     val playerPhpUrl = if (dataId.startsWith("http")) dataId else "https://$playerHost$dataId"
     val dataIdUrl = playerPhpUrl.toHttpUrlOrNull() ?: return emptyList()
 
+    // Subtítulos: vienen en base64 en el parámetro "s"
     val subs = dataIdUrl.queryParameter("s")?.decodeBase64()
         ?.takeIf { it.startsWith("http") }
         ?.let { listOf(Track(it, "Español")) }
         ?: emptyList()
 
-    // El base64 de "vid" trae el archivo plano: url|timestamp|token
-    val directUrl = dataIdUrl.queryParameter("vid")?.decodeBase64()
-        ?.split("|")?.firstOrNull()?.takeIf { it.startsWith("http") }
-
-    val docServer = client.get(playerPhpUrl, playerHeaders).use { it.asJsoup() }
-    val raw = docServer.html().replace("\\/", "/")
-    val videoUrls = STREAM_REGEX.findAll(raw).map { it.value }.distinct().toList()
-        .ifEmpty { listOfNotNull(directUrl) }
-
-    if (videoUrls.isEmpty()) {
-        throw Exception(
-            "SIN VIDEOS\nSCRIPTS:\n" +
-                docServer.select("script").joinToString("\n-----\n") { it.data().take(1500) },
-        )
+    // Fetch del JSON con las fuentes de video
+    val jsonResponse = client.get(playerPhpUrl, playerHeaders).use { it.body.string() }
+    
+    // Intentar parsear como JSON primero
+    val videos = try {
+        val json = jsonResponse.parseAs<JsonObject>()
+        val sources = json["sources"]?.jsonArray ?: return@try emptyList()
+        
+        sources.mapNotNull { source ->
+            val sourceObj = source.jsonObject
+            val file = sourceObj["file"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val label = sourceObj["label"]?.jsonPrimitive?.contentOrNull ?: ""
+            
+            if (!file.startsWith("http")) return@mapNotNull null
+            
+            Video(
+                videoUrl = file,
+                videoTitle = "VeoHentai${if (label.isNotEmpty()) ":$label" else ""}",
+                headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
+                subtitleTracks = subs,
+            )
+        }
+    } catch (_: Exception) {
+        // Si no es JSON, intentar buscar en HTML (fallback)
+        val docServer = Jsoup.parse(jsonResponse, playerPhpUrl)
+        val scriptPlayer = docServer.selectFirst("script:containsData(jwplayer.key)")?.data()
+            ?: return@let emptyList()
+        
+        scriptPlayer.substringAfter("sources:").substringBefore("]").getItems().mapNotNull {
+            val file = it.substringAfter("file\": \"").substringAfter("file: \"").substringBefore("\"")
+            if (!file.startsWith("http")) return@mapNotNull null
+            
+            val type = when {
+                ".m3u" in file -> "HLS"
+                ".mp4" in file -> "MP4"
+                else -> ""
+            }
+            
+            Video(
+                videoUrl = file,
+                videoTitle = "VeoHentai:$type",
+                headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
+                subtitleTracks = subs,
+            )
+        }
     }
 
-    val videos = videoUrls.map { url ->
-        Video(
-            videoUrl = url,
-            videoTitle = "VeoHentai",
-            headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
-            subtitleTracks = subs,
-        )
-    }
+    if (videos.isEmpty()) return emptyList()
 
     return listOf(
         Hoster(
