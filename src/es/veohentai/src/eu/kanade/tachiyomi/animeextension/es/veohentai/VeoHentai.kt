@@ -6,7 +6,6 @@ import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
-import keiyoushi.source.model.SAnimeUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -14,6 +13,7 @@ import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.network.get
 import keiyoushi.source.AniSource
+import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.tryParse
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -32,15 +32,11 @@ abstract class VeoHentai : AniSource() {
         timeZone = TimeZone.getTimeZone("UTC")
     }
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage =
-        client.get("$baseUrl/explorar/?orden=vistas&pagina=$page", headers)
-            .use { it.asJsoup().toAnimesPage() }
+    override suspend fun getPopularAnime(page: Int): AnimesPage = client.get("$baseUrl/explorar/?orden=vistas&pagina=$page", headers)
+        .use { it.asJsoup().toAnimesPage() }
 
-
-    override suspend fun getLatestUpdates(page: Int): AnimesPage =
-        client.get("$baseUrl/explorar/?pagina=$page", headers)
-            .use { it.asJsoup().toAnimesPage() }
-
+    override suspend fun getLatestUpdates(page: Int): AnimesPage = client.get("$baseUrl/explorar/?pagina=$page", headers)
+        .use { it.asJsoup().toAnimesPage() }
 
     override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
         val genre = Filters.genreSlug(filters)
@@ -61,7 +57,6 @@ abstract class VeoHentai : AniSource() {
     }
 
     override fun getFilterList(): AnimeFilterList = Filters.FILTER_LIST
-
 
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,
@@ -108,85 +103,83 @@ abstract class VeoHentai : AniSource() {
         },
     )
 
+    override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
+        val episodeUrl = "$baseUrl${episode.url}"
+        val document = client.get(episodeUrl, headers).use { it.asJsoup() }
 
-override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
-    val episodeUrl = "$baseUrl${episode.url}"
-    val document = client.get(episodeUrl, headers).use { it.asJsoup() }
+        val frame = document.selectFirst(".episode-player iframe")
+            ?: document.select("iframe[src]").firstOrNull { it.absUrl("src").startsWith("http") }
 
-    val frame = document.selectFirst(".episode-player iframe")
-        ?: document.select("iframe[src]").firstOrNull { it.absUrl("src").startsWith("http") }
-    
-    if (frame == null) {
-        throw Exception("NO SE ENCONTRÓ IFRAME en $episodeUrl")
-    }
-
-    val playerPageUrl = frame.absUrl("src").takeIf { it.isNotEmpty() && !it.startsWith("about") }
-    if (playerPageUrl == null) {
-        throw Exception("IFRAME SIN SRC VÁLIDO")
-    }
-
-    val playerHost = playerPageUrl.toHttpUrlOrNull()?.host
-    if (playerHost == null) {
-        throw Exception("NO SE PUDO PARSEAR HOST de: $playerPageUrl")
-    }
-
-    val playerHeaders = headers.newBuilder()
-        .set("Referer", "$episodeUrl")
-        .build()
-
-    val docPlayer = client.get(playerPageUrl, playerHeaders).use { it.asJsoup() }
-    
-    val liDataId = docPlayer.selectFirst("li[data-id]")
-    
-    if (liDataId == null) {
-        throw Exception("NO SE ENCONTRÓ li[data-id] en $playerPageUrl\n\nHTML (primeros 2000 chars):\n${docPlayer.html().take(2000)}")
-    }
-
-    val dataId = liDataId.attr("data-id")
-    val playerPhpUrl = if (dataId.startsWith("http")) dataId else "https://$playerHost$dataId"
-    val dataIdUrl = playerPhpUrl.toHttpUrlOrNull()
-    
-    if (dataIdUrl == null) {
-        throw Exception("NO SE PUDO PARSEAR dataIdUrl de: $playerPhpUrl")
-    }
-
-    val subs = dataIdUrl.queryParameter("s")?.decodeBase64()
-        ?.takeIf { it.startsWith("http") }
-        ?.let { listOf(Track(it, "Español")) }
-        ?: emptyList()
-
-    val docServer = client.get(playerPhpUrl, playerHeaders).use { it.asJsoup() }
-    val raw = docServer.html().replace("\\/", "/")
-    
-    val matches = STREAM_REGEX.findAll(raw).toList()
-    
-    if (matches.isEmpty()) {
-        throw Exception("NO SE ENCONTRARON VIDEOS en $playerPhpUrl\n\nHTML (primeros 2000 chars):\n${raw.take(2000)}")
-    }
-
-    val videos = matches
-        .map { it.value }
-        .distinct()
-        .map { url ->
-            Video(
-                videoUrl = url,
-                videoTitle = "VeoHentai",
-                headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
-                subtitleTracks = subs,
-            )
+        if (frame == null) {
+            throw Exception("NO SE ENCONTRÓ IFRAME en $episodeUrl")
         }
 
-    return listOf(
-        Hoster(
-            hosterUrl = episode.url,
-            hosterName = "VeoHentai",
-            videoList = videos,
-        ),
-    )
-}
+        val playerPageUrl = frame.absUrl("src").takeIf { it.isNotEmpty() && !it.startsWith("about") }
+        if (playerPageUrl == null) {
+            throw Exception("IFRAME SIN SRC VÁLIDO")
+        }
 
-override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoList.orEmpty()
+        val playerHost = playerPageUrl.toHttpUrlOrNull()?.host
+        if (playerHost == null) {
+            throw Exception("NO SE PUDO PARSEAR HOST de: $playerPageUrl")
+        }
 
+        val playerHeaders = headers.newBuilder()
+            .set("Referer", "$episodeUrl")
+            .build()
+
+        val docPlayer = client.get(playerPageUrl, playerHeaders).use { it.asJsoup() }
+
+        val liDataId = docPlayer.selectFirst("li[data-id]")
+
+        if (liDataId == null) {
+            throw Exception("NO SE ENCONTRÓ li[data-id] en $playerPageUrl\n\nHTML (primeros 2000 chars):\n${docPlayer.html().take(2000)}")
+        }
+
+        val dataId = liDataId.attr("data-id")
+        val playerPhpUrl = if (dataId.startsWith("http")) dataId else "https://$playerHost$dataId"
+        val dataIdUrl = playerPhpUrl.toHttpUrlOrNull()
+
+        if (dataIdUrl == null) {
+            throw Exception("NO SE PUDO PARSEAR dataIdUrl de: $playerPhpUrl")
+        }
+
+        val subs = dataIdUrl.queryParameter("s")?.decodeBase64()
+            ?.takeIf { it.startsWith("http") }
+            ?.let { listOf(Track(it, "Español")) }
+            ?: emptyList()
+
+        val docServer = client.get(playerPhpUrl, playerHeaders).use { it.asJsoup() }
+        val raw = docServer.html().replace("\\/", "/")
+
+        val matches = STREAM_REGEX.findAll(raw).toList()
+
+        if (matches.isEmpty()) {
+            throw Exception("NO SE ENCONTRARON VIDEOS en $playerPhpUrl\n\nHTML (primeros 2000 chars):\n${raw.take(2000)}")
+        }
+
+        val videos = matches
+            .map { it.value }
+            .distinct()
+            .map { url ->
+                Video(
+                    videoUrl = url,
+                    videoTitle = "VeoHentai",
+                    headers = headers.newBuilder().set("Referer", "https://$playerHost/").build(),
+                    subtitleTracks = subs,
+                )
+            }
+
+        return listOf(
+            Hoster(
+                hosterUrl = episode.url,
+                hosterName = "VeoHentai",
+                videoList = videos,
+            ),
+        )
+    }
+
+    override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoList.orEmpty()
 
     private fun Document.toAnimesPage(): AnimesPage = AnimesPage(
         select("a.group[href^=/ver/]").map(::animeFromElement),
@@ -217,8 +210,7 @@ override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoL
         return !attr(attrName).contains("data:image/")
     }
 
-    private fun String.decodeBase64(): String? =
-        runCatching { String(Base64.decode(this, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull()
+    private fun String.decodeBase64(): String? = runCatching { String(Base64.decode(this, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull()
 
     companion object {
         private val STREAM_REGEX = Regex("""https?://[^"'\s<>]+?\.(?:mp4|m3u8)[^"'\s<>]*""")
