@@ -6,7 +6,7 @@ import eu.kanade.tachiyomi.animesource.model.AnimeUpdateStrategy
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
-import eu.kanade.tachiyomi.animesource.model.SAnimeUpdate
+import keiyoushi.source.model.SAnimeUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
@@ -14,23 +14,15 @@ import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.network.get
 import keiyoushi.source.AniSource
-import keiyoushi.utils.tryParse
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 @Source
 abstract class VeoHentai : AniSource() {
 
     override val supportsLatest = true
-
-    private val dateFormat = SimpleDateFormat("d MMM yyyy", Locale("es")).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
 
     override suspend fun getPopularAnime(page: Int): AnimesPage =
         client.get("$baseUrl/explorar/?orden=vistas&pagina=$page", headers)
@@ -159,7 +151,7 @@ abstract class VeoHentai : AniSource() {
         )
     }
 
-    override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoList
+override suspend fun fetchVideoList(hoster: Hoster): List<Video> = hoster.videoList.orEmpty()
 
 
     private fun Document.toAnimesPage(): AnimesPage = AnimesPage(
