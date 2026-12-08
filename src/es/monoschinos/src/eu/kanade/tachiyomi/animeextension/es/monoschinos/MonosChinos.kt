@@ -5,6 +5,7 @@ import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import aniyomi.lib.doodextractor.DoodExtractor
 import aniyomi.lib.filemoonextractor.FilemoonExtractor
+import aniyomi.lib.megaextractor.MegaExtractor
 import aniyomi.lib.luluextractor.LuluExtractor
 import aniyomi.lib.mixdropextractor.MixDropExtractor
 import aniyomi.lib.mp4uploadextractor.Mp4uploadExtractor
@@ -358,6 +359,7 @@ abstract class MonosChinos :
     private val okruExtractor by lazy { OkruExtractor(client) }
     private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
     private val luluExtractor by lazy { LuluExtractor(client, headers) }
+    private val megaExtractor by lazy { MegaExtractor(client, headers) }
     private val universalExtractor by lazy { UniversalExtractor(client) }
 
     private val conventions = listOf(
@@ -414,6 +416,7 @@ abstract class MonosChinos :
         "mixdrop" to listOf("mixdrop", "mxdrop"),
         "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
         "lulu" to listOf("luluvdo", "lulu", "lulustream"),
+        "mega" to listOf("mega.nz", "mega.co.nz", "meganz", "mega"),
     )
 
     private val doodstreamDomains = listOf(
@@ -500,6 +503,7 @@ abstract class MonosChinos :
             "mixdrop" -> mixdropExtractor.videosFromUrl(url)
             "streamtape" -> streamTapeExtractor.videosFromUrl(url)
             "lulu" -> luluExtractor.videosFromUrl(url, prefix = "LuluStream:")
+            "mega" -> megaExtractor.videosFromUrl(url, prefix = "Mega:")
             else -> if (isSafeHosterUrl(url)) {
                 universalExtractor.videosFromUrl(url, headers)
             } else {
@@ -662,6 +666,7 @@ abstract class MonosChinos :
             "Streamtape",
             "Mp4Upload",
             "LuluStream",
+            "Mega",
         )
 
         private val PREF_SERVER_ALIASES: Map<String, List<String>> = mapOf(
@@ -718,6 +723,7 @@ abstract class MonosChinos :
             "Streamtape" to listOf("streamtape", "stape", "stp", "shavetape"),
             "Mp4Upload" to listOf("mp4upload"),
             "LuluStream" to listOf("lulustream", "lulu", "luluvdo"),
+            "Mega" to listOf("mega.nz", "mega.co.nz", "meganz", "mega"),
         )
 
         private const val MAX_EPISODE_PAGES = 200
