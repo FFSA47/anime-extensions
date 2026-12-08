@@ -416,7 +416,7 @@ abstract class MonosChinos :
         "mixdrop" to listOf("mixdrop", "mxdrop"),
         "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
         "lulu" to listOf("luluvdo", "lulu", "lulustream"),
-        "mega" to listOf("mega.nz", "mega.co.nz", "meganz", "mega"),
+        "mega" to listOf("mega.nz", "mega.co.nz"),
     )
 
     private val doodstreamDomains = listOf(
@@ -723,7 +723,7 @@ abstract class MonosChinos :
             "Streamtape" to listOf("streamtape", "stape", "stp", "shavetape"),
             "Mp4Upload" to listOf("mp4upload"),
             "LuluStream" to listOf("lulustream", "lulu", "luluvdo"),
-            "Mega" to listOf("mega.nz", "mega.co.nz", "meganz", "mega"),
+            "Mega" to listOf("mega.nz", "mega.co.nz"),
         )
 
         private const val MAX_EPISODE_PAGES = 200
