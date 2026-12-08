@@ -47,7 +47,7 @@ class Mp4uploadExtractor(private val client: OkHttpClient) {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val body = response.body?.string() ?: return emptyList()
-                
+
                 val document = Jsoup.parse(body, embedUrl)
                 val videoUrl = extractVideoUrl(body, document) ?: return emptyList()
 
@@ -57,8 +57,11 @@ class Mp4uploadExtractor(private val client: OkHttpClient) {
                     append(prefix)
                     if (prefix != "Mp4Upload") append(" - Mp4Upload")
                     if (suffix.isNotBlank()) {
-                        if (prefix == "Mp4Upload") append(" - ")
-                        else append(" ")
+                        if (prefix == "Mp4Upload") {
+                            append(" - ")
+                        } else {
+                            append(" ")
+                        }
                         append(suffix)
                     }
                 }
@@ -77,8 +80,7 @@ class Mp4uploadExtractor(private val client: OkHttpClient) {
         }
     }
 
-    private fun extractCode(url: String): String? = 
-        CODE_REGEX.find(url.trimEnd('/'))?.groupValues?.getOrNull(1)
+    private fun extractCode(url: String): String? = CODE_REGEX.find(url.trimEnd('/'))?.groupValues?.getOrNull(1)
 
     private fun extractVideoUrl(body: String, document: org.jsoup.nodes.Document): String? {
         document.selectFirst("video[src]")?.let { videoTag ->
