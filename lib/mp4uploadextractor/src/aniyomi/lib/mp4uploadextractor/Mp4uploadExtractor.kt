@@ -32,15 +32,20 @@ class Mp4uploadExtractor(private val client: OkHttpClient) {
      * @param url Any mp4upload URL. Accepted forms:
      *  `/<code>`, `/<code>.html`, `/embed-<code>.html`,
      *  `/embed-<code>-<w>x<h>.html`.
+     * @param headers Headers from the calling source. Used both for the
+     *  request and for playback, so the CDN accepts the stream. Required
+     *  by the repo guidelines (never hardcode User-Agent here).
      * @param prefix Title prefix for the returned [Video], usually the
      *  server name shown in the source (e.g. `"Mp4Upload"`).
-     * @param headers Headers from the calling source. Used both for the
-     *  request and for playback, so the CDN accepts the stream.
      * @return A single-element list with the resolved [Video], or an empty
      *  list if the code could not be extracted or the page could not be
      *  parsed.
      */
-    fun videosFromUrl(url: String, prefix: String, headers: Headers): List<Video> {
+    fun videosFromUrl(
+        url: String,
+        headers: Headers,
+        prefix: String = "Mp4Upload",
+    ): List<Video> {
         val code = extractCode(url) ?: return emptyList()
         val embedUrl = "$BASE_URL/embed-$code.html"
 
