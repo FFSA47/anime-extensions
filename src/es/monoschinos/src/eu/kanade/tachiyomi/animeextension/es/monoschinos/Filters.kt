@@ -3,7 +3,6 @@ package eu.kanade.tachiyomi.animeextension.es.monoschinos
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import keiyoushi.utils.firstInstanceOrNull
-import okhttp3.HttpUrl
 import java.util.Calendar
 
 object Filters {
@@ -15,11 +14,7 @@ object Filters {
         vals.map { it.first }.toTypedArray(),
     ) {
         fun selectedValue(): String? =
-            vals[state].second.takeIf { it.isNotEmpty() }
-
-        fun applyTo(builder: HttpUrl.Builder, name: String) {
-            selectedValue()?.let { builder.addQueryParameter(name, it) }
-        }
+            vals.getOrNull(state)?.second?.takeIf { it.isNotEmpty() }
     }
 
     open class CheckBoxFilterList(
@@ -50,12 +45,6 @@ object Filters {
             filters.firstInstanceOrNull<LetterFilter>()
                 ?.selectedValue()
                 ?.let { add("letra" to it) }
-        }
-    }
-
-    fun applyTo(builder: HttpUrl.Builder, filters: AnimeFilterList) {
-        getQueryParameters(filters).forEach { (name, value) ->
-            builder.addQueryParameter(name, value)
         }
     }
 
