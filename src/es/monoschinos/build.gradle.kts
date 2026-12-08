@@ -8,7 +8,7 @@ yuzono {
     name = "MonosChinos"
     versionCode = 59
     contentWarning = ContentWarning.SAFE
-    libVersion = "14"
+    libVersion = "16"
 
     source {
         lang = "es"
@@ -28,4 +28,5 @@ dependencies {
     implementation(project(":lib:doodextractor"))
     implementation(project(":lib:universalextractor"))
     implementation(project(":lib:luluextractor"))
+    implementation(project(":lib:megaextractor"))
 }
