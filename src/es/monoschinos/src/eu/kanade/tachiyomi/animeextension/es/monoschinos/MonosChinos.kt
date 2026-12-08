@@ -21,7 +21,6 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
-import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.source.AniSource
@@ -30,10 +29,9 @@ import keiyoushi.utils.get
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
 import kotlinx.coroutines.CancellationException
-import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -70,33 +68,34 @@ abstract class MonosChinos :
     ): AnimesPage {
         val params = Filters.getQueryParameters(filters)
 
-        val response = when {
+        val builder = when {
             query.isNotBlank() -> {
-                val url = "$baseUrl/buscar".toHttpUrl()
+                "$baseUrl/buscar".toHttpUrl()
                     .newBuilder()
                     .addQueryParameter("q", query)
                     .addQueryParameter("p", page.toString())
-                    .build()
-
-                client.get(url, headers)
             }
 
             params.isNotEmpty() -> {
-                val builder = "$baseUrl/animes".toHttpUrl()
+                "$baseUrl/animes".toHttpUrl()
                     .newBuilder()
                     .addQueryParameter("p", page.toString())
-
-                params.forEach { (name, value) ->
-                    builder.addQueryParameter(name, value)
-                }
-
-                client.get(builder.build(), headers)
+                    .apply {
+                        params.forEach { (name, value) ->
+                            addQueryParameter(name, value)
+                        }
+                    }
             }
 
-            else -> client.get("$baseUrl/animes?p=$page", headers)
+            else -> {
+                "$baseUrl/animes".toHttpUrl()
+                    .newBuilder()
+                    .addQueryParameter("p", page.toString())
+            }
         }
 
-        return response.use { it.asJsoup().toAnimesPage() }
+        return client.get(builder.build(), headers)
+            .use { it.asJsoup().toAnimesPage() }
     }
 
     override suspend fun fetchAnimeUpdate(
@@ -150,17 +149,20 @@ abstract class MonosChinos :
                 .takeIf { it.isNotEmpty() }
                 ?: anime.genre
 
-            val statusElement = document.selectFirst("span:contains(Estado)")?.nextElementSibling()
-                ?: document.selectFirst("h3:contains(Estado)")?.nextElementSibling()
-                ?: document.select("span, div").firstOrNull { element ->
-                    val text = element.text().lowercase()
-                    "estreno" in text ||
-                        "emis" in text ||
-                        "finalizado" in text ||
-                        "cancelado" in text
-                }
+            val statusText = (
+                document.selectFirst("span:contains(Estado)")?.nextElementSibling()?.text()
+                    ?: document.selectFirst("h3:contains(Estado)")?.nextElementSibling()?.text()
+                    ?: document.select("span, div").firstOrNull { element ->
+                        val text = element.text().lowercase()
+                        "estreno" in text ||
+                            "emis" in text ||
+                            "finalizado" in text ||
+                            "cancelado" in text
+                    }?.text()
+                    ?: "Desconocido"
+                ).lowercase()
 
-            status = parseStatus(statusElement?.text().orEmpty())
+            status = parseStatus(statusText)
                 .takeIf { it != SAnime.UNKNOWN }
                 ?: anime.status
 
@@ -170,47 +172,20 @@ abstract class MonosChinos :
     private suspend fun parseEpisodes(document: Document, animeUrlPath: String): List<SEpisode> {
         val animeUrl = "$baseUrl$animeUrlPath"
 
-        val rawAjax = document.selectFirst("section.caplist")?.attr("data-ajax")
-            ?.takeIf { it.isNotBlank() }
-            ?: throw Exception(
-                "MonosChinos: could not find episode list (section.caplist[data-ajax]) on $animeUrl",
-            )
+        var ajaxUrl = findEpisodeAjaxUrl(document, animeUrl)
+            ?: throw Exception("MonosChinos: could not find episode AJAX URL for $animeUrl")
 
-        val ajaxUrl = if (rawAjax.startsWith("http", ignoreCase = true)) {
-            rawAjax.toHttpUrlOrNull()
-        } else {
-            animeUrl.toHttpUrl().resolve(rawAjax)
-        } ?: throw Exception("MonosChinos: invalid episode AJAX URL: $rawAjax")
-
-        if (ajaxUrl.scheme != "http" && ajaxUrl.scheme != "https") {
-            throw Exception("MonosChinos: unsupported episode AJAX scheme: ${ajaxUrl.scheme}")
-        }
-
-        val csrfToken = document.selectFirst("meta[name='csrf-token']")?.attr("content").orEmpty()
-
-        val animeSlug = animeUrl.toHttpUrlOrNull()?.pathSegments?.getOrNull(1)
-            ?: animeUrlPath.substringAfter("/anime/").substringBefore("?").substringBefore("#")
-
-        val episodeSlug = document.selectFirst("a[href^='/ver/']")?.absUrl("href")
-            ?.toHttpUrlOrNull()?.pathSegments?.getOrNull(1)
-            ?.replace(EPISODE_SLUG_REGEX, "")
-            ?: animeSlug.replace(SUB_ES_REGEX, "")
-
-        if (episodeSlug.isBlank()) {
-            throw Exception("MonosChinos: could not determine episode slug for $animeUrl")
-        }
+        val episodeSlug = findEpisodeSlug(document, animeUrl)
+            ?: throw Exception("MonosChinos: could not determine episode slug for $animeUrl")
 
         val episodes = mutableListOf<SEpisode>()
-        var currentPage = 1
-        var hasMore = true
+        val seen = mutableSetOf<Float>()
+        var page = 1
 
-        while (hasMore && currentPage <= MAX_EPISODE_PAGES) {
-            val paginatedUrl = if (currentPage == 1) {
-                ajaxUrl.toString()
-            } else {
-                val separator = if (ajaxUrl.toString().contains("?")) "&" else "?"
-                "$ajaxUrl$separator" + "page=$currentPage"
-            }
+        while (page <= MAX_EPISODE_PAGES) {
+            val requestUrl = ajaxUrl.newBuilder()
+                .setQueryParameter("p", page.toString())
+                .build()
 
             val requestHeaders = headers.newBuilder()
                 .set("Referer", animeUrl)
@@ -218,59 +193,83 @@ abstract class MonosChinos :
                 .set("Accept", "application/json, text/javascript, */*; q=0.01")
                 .build()
 
-            val request = Request.Builder()
-                .url(paginatedUrl)
-                .post(
-                    FormBody.Builder()
-                        .add("_token", csrfToken)
-                        .build(),
-                )
-                .headers(requestHeaders)
-                .build()
+            val json = client.get(requestUrl, requestHeaders)
+                .use { response ->
+                    if (!response.isSuccessful) {
+                        throw Exception(
+                            "MonosChinos: episode AJAX failed with HTTP ${response.code} for $requestUrl",
+                        )
+                    }
 
-            val json = try {
-                client.newCall(request).awaitSuccess()
-                    .use { it.parseAs<EpisodesDto>() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                throw Exception(
-                    "MonosChinos: failed to load episode page $currentPage for $animeUrl",
-                    e,
-                )
-            }
+                    response.parseAs<EpisodesDto>()
+                }
 
-            if (json.eps.isEmpty() && currentPage == 1) {
-                return emptyList()
-            }
+            json.paginateUrl?.toHttpUrlOrNull()?.let { ajaxUrl = it }
 
-            for (obj in json.eps) {
-                val numStr = obj.numStr
-                if (numStr.isBlank()) continue
+            if (json.eps.isEmpty()) break
 
-                val episodeNumber = numStr.toFloatOrNull() ?: continue
-                val urlNumber = episodeNumber.toString().removeSuffix(".0")
+            val pageEpisodes = json.eps
+                .distinctBy { it.numStr }
+                .mapNotNull { dto ->
+                    val numStr = dto.numStr.trim()
+                    if (numStr.isBlank()) return@mapNotNull null
 
-                episodes.add(
+                    val episodeNumber = numStr.toFloatOrNull() ?: return@mapNotNull null
+
+                    val displayNumber = if (episodeNumber % 1f == 0f) {
+                        episodeNumber.toInt().toString()
+                    } else {
+                        numStr
+                    }
+
                     SEpisode.create().apply {
-                        name = "Episodio $urlNumber"
+                        name = "Episodio $displayNumber"
                         episode_number = episodeNumber
-                        setUrlWithoutDomain("/ver/$episodeSlug-episodio-$urlNumber")
-                    },
-                )
-            }
+                        setUrlWithoutDomain("/ver/$episodeSlug-episodio-$displayNumber")
+                    }
+                }
+                .filter { seen.add(it.episode_number) }
+
+            episodes += pageEpisodes
+
+            if (pageEpisodes.isEmpty()) break
 
             val perpage = json.perpage ?: 0
 
-            if (perpage == 0 || json.eps.size < perpage) {
-                hasMore = false
-            } else {
-                currentPage++
-            }
+            // Si perpage no es válido, o la cantidad recibida no coincide exactamente
+            // con perpage, asumimos que ya no hay más páginas útiles.
+            //
+            // Esto es clave para One Piece:
+            // perpage = 50, pero eps.size = 1180.
+            if (perpage <= 0 || json.eps.size != perpage) break
+
+            page++
         }
 
         return episodes.sortedByDescending { it.episode_number }
     }
+
+    private fun findEpisodeAjaxUrl(document: Document, animeUrl: String): HttpUrl? {
+        val raw = document.selectFirst("section.caplist")?.attr("data-ajax")
+            ?.takeIf { it.isNotBlank() }
+            ?: CAPLIST_AJAX_REGEX.find(document.html())?.value
+            ?: return null
+
+        return if (raw.startsWith("http", ignoreCase = true)) {
+            raw.toHttpUrlOrNull()
+        } else {
+            animeUrl.toHttpUrl().resolve(raw)
+        }
+    }
+
+    private fun findEpisodeSlug(document: Document, animeUrl: String): String? =
+        document.selectFirst("a[href^='/ver/']")?.absUrl("href")
+            ?.toHttpUrlOrNull()?.pathSegments?.getOrNull(1)
+            ?.substringBefore("-episodio-")
+            ?.takeIf { it.isNotBlank() }
+            ?: animeUrl.toHttpUrlOrNull()?.pathSegments?.getOrNull(1)
+                ?.replace(SUB_ES_REGEX, "")
+                ?.takeIf { it.isNotBlank() }
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val document = client.get("$baseUrl${episode.url}", headers)
@@ -556,17 +555,14 @@ abstract class MonosChinos :
         val items = select("section:has(h2:contains(Últimos capítulos)) a[href*='/ver/']")
             .filter { it.selectFirst("h3, h2, .title, .card-title") != null }
 
-        val animeList = items.map { a ->
+        val animeList = items.mapNotNull { a ->
             val episodeUrl = a.absUrl("href")
 
             val episodeSlug = episodeUrl.toHttpUrlOrNull()?.pathSegments?.getOrNull(1)
-                ?: throw Exception("MonosChinos: invalid latest episode URL: $episodeUrl")
+                ?: return@mapNotNull null
 
             val animeSlugBase = episodeSlug.replace(EPISODE_SLUG_REGEX, "")
-
-            if (animeSlugBase.isBlank()) {
-                throw Exception("MonosChinos: invalid latest anime slug: $episodeSlug")
-            }
+            if (animeSlugBase.isBlank()) return@mapNotNull null
 
             val animeUrl = if (animeSlugBase.endsWith("-sub-espanol")) {
                 "/anime/$animeSlugBase"
@@ -724,8 +720,9 @@ abstract class MonosChinos :
             "LuluStream" to listOf("lulustream", "lulu", "luluvdo"),
         )
 
-        private const val MAX_EPISODE_PAGES = 250
+        private const val MAX_EPISODE_PAGES = 200
 
+        private val CAPLIST_AJAX_REGEX = Regex("""/ajax/caplist/(\d+)""")
         private val EPISODE_SLUG_REGEX = Regex("-episodio-(\\d+|[\\d.]+)$")
         private val SUB_ES_REGEX = Regex("-sub-espanol$")
         private val QUALITY_REGEX = Regex("""(\d+)p""")
