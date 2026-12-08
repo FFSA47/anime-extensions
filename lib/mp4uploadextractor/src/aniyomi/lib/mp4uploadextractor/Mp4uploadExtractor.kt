@@ -24,7 +24,7 @@ import okhttp3.Request
  *
  * @param client OkHttp client used to fetch the embed page.
  */
-class Mp4UploadExtractor(private val client: OkHttpClient) {
+class Mp4uploadExtractor(private val client: OkHttpClient) {
 
     /**
      * Returns the available [Video]s for an mp4upload URL.
