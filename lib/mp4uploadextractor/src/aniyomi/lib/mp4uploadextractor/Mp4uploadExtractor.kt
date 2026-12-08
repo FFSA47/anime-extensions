@@ -77,8 +77,7 @@ class Mp4uploadExtractor(private val client: OkHttpClient) {
         }
     }
 
-    private fun extractCode(url: String): String? =
-        CODE_REGEX.find(url.trimEnd('/'))?.groupValues?.getOrNull(1)
+    private fun extractCode(url: String): String? = CODE_REGEX.find(url.trimEnd('/'))?.groupValues?.getOrNull(1)
 
     private fun extractVideoUrl(body: String): String? {
         VIDEO_TAG_REGEX.find(body)?.groupValues?.getOrNull(1)
