@@ -6,9 +6,9 @@ plugins {
 
 yuzono {
     name = "TioanimeH"
-    versionCode = 40
+    versionCode = 41
     contentWarning = ContentWarning.MIXED
-    libVersion = "14"
+    libVersion = "16"
 
     source {
         name = "TioAnime"
@@ -28,5 +28,6 @@ dependencies {
     implementation(project(":lib:voeextractor"))
     implementation(project(":lib:mixdropextractor"))
     implementation(project(":lib:vidguardextractor"))
+    implementation(project(":lib:megaextractor"))
     implementation(project(":lib:universalextractor"))
 }
