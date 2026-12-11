@@ -6,36 +6,40 @@ import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import keiyoushi.utils.firstInstance
 import java.util.Calendar
 
-object TioAnimeHFilters {
+object Filters {
 
     open class QueryPartFilter(displayName: String, val vals: Array<Pair<String, String>>) :
         AnimeFilter.Select<String>(
             displayName,
             vals.map { it.first }.toTypedArray(),
         ) {
-        fun toQueryParameter(name: String): Pair<String, String>? = vals[state].second.takeIf { it.isNotEmpty() }?.let { name to it }
+        fun toQueryParameter(name: String): Pair<String, String>? =
+            vals[state].second.takeIf { it.isNotEmpty() }?.let { name to it }
     }
 
     open class CheckBoxFilterList(name: String, values: List<CheckBox>) : AnimeFilter.Group<AnimeFilter.CheckBox>(name, values)
 
     private class CheckBoxVal(val value: String, name: String) : AnimeFilter.CheckBox(name, false)
 
-    private inline fun <reified R> AnimeFilterList.parseCheckbox(name: String): List<Pair<String, String>> = (this.firstInstance<R>() as CheckBoxFilterList).state
-        .filter { it.state }
-        .map { "$name[]" to (it as CheckBoxVal).value }
+    private inline fun <reified R> AnimeFilterList.parseCheckbox(name: String): List<Pair<String, String>> =
+        (this.firstInstance<R>() as CheckBoxFilterList).state
+            .filter { it.state }
+            .map { "$name[]" to (it as CheckBoxVal).value }
 
-    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): Pair<String, String>? = (this.firstInstance<R>() as QueryPartFilter).toQueryParameter(name)
+    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): Pair<String, String>? =
+        (this.firstInstance<R>() as QueryPartFilter).toQueryParameter(name)
 
     private fun Array<Pair<String, String>>.toCheckBoxVal(): List<CheckBox> = map { CheckBoxVal(it.second, it.first) }
 
-    private fun Pair<String, String>.withYearSuffix(): Pair<String, String> = first to "$second,${Calendar.getInstance().get(Calendar.YEAR)}"
+    private fun Pair<String, String>.withYearSuffix(): Pair<String, String> =
+        first to "$second,${Calendar.getInstance().get(Calendar.YEAR)}"
 
-    internal fun getSearchParameters(filters: AnimeFilterList, origen: TioAnimeHFiltersData.ORIGEN): List<Pair<String, String>> {
+    internal fun getSearchParameters(filters: AnimeFilterList, origen: Data.ORIGEN): List<Pair<String, String>> {
         if (filters.isEmpty()) return emptyList()
 
         return buildList {
             when (origen) {
-                TioAnimeHFiltersData.ORIGEN.ANIME -> {
+                Data.ORIGEN.ANIME -> {
                     addAll(filters.parseCheckbox<TypesFilter>("type"))
                     addAll(filters.parseCheckbox<AnimeGenresFilter>("genero"))
                     filters.asQueryPart<YearsFilter>("year")?.let { add(it.withYearSuffix()) }
@@ -63,19 +67,19 @@ object TioAnimeHFilters {
         HentaiGenresFilter(),
     )
 
-    fun getFilterList(origen: TioAnimeHFiltersData.ORIGEN) = when (origen) {
-        TioAnimeHFiltersData.ORIGEN.ANIME -> ANIME_FILTER_LIST
+    fun getFilterList(origen: Data.ORIGEN) = when (origen) {
+        Data.ORIGEN.ANIME -> ANIME_FILTER_LIST
         else -> HENTAI_FILTER_LIST
     }
 
-    class TypesFilter : CheckBoxFilterList("Tipo", TioAnimeHFiltersData.TYPES.toCheckBoxVal())
-    class AnimeGenresFilter : CheckBoxFilterList("Género", TioAnimeHFiltersData.ANIME_GENRES.toCheckBoxVal())
-    class HentaiGenresFilter : QueryPartFilter("Género", TioAnimeHFiltersData.HENTAI_GENRES)
-    class YearsFilter : QueryPartFilter("Año", TioAnimeHFiltersData.YEARS)
-    class StatesFilter : QueryPartFilter("Estado", TioAnimeHFiltersData.STATES)
-    class SortFilter : QueryPartFilter("Orden", TioAnimeHFiltersData.SORT)
+    class TypesFilter : CheckBoxFilterList("Tipo", Data.TYPES.toCheckBoxVal())
+    class AnimeGenresFilter : CheckBoxFilterList("Género", Data.ANIME_GENRES.toCheckBoxVal())
+    class HentaiGenresFilter : QueryPartFilter("Género", Data.HENTAI_GENRES)
+    class YearsFilter : QueryPartFilter("Año", Data.YEARS)
+    class StatesFilter : QueryPartFilter("Estado", Data.STATES)
+    class SortFilter : QueryPartFilter("Orden", Data.SORT)
 
-    object TioAnimeHFiltersData {
+    object Data {
         val YEARS = arrayOf(Pair("Todos", "")) + (1950..Calendar.getInstance().get(Calendar.YEAR)).map { Pair("$it", "$it") }.reversed().toTypedArray()
 
         val TYPES = arrayOf(
