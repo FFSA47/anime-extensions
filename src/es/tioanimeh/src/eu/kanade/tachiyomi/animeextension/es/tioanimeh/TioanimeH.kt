@@ -35,10 +35,10 @@ abstract class TioanimeH :
 
     private val preferences by getPreferencesLazy()
 
-    private val origen: TioAnimeHFilters.TioAnimeHFiltersData.ORIGEN
+    private val origen: Filters.Data.ORIGEN
         get() = when (name) {
-            "TioAnime" -> TioAnimeHFilters.TioAnimeHFiltersData.ORIGEN.ANIME
-            else -> TioAnimeHFilters.TioAnimeHFiltersData.ORIGEN.HENTAI
+            "TioAnime" -> Filters.Data.ORIGEN.ANIME
+            else -> Filters.Data.ORIGEN.HENTAI
         }
 
     private val voeExtractor by lazy { VoeExtractor(client, headers) }
@@ -61,7 +61,7 @@ abstract class TioanimeH :
             if (query.isNotBlank()) {
                 addQueryParameter("q", query)
             } else {
-                TioAnimeHFilters.getSearchParameters(filters, origen)
+                Filters.getSearchParameters(filters, origen)
                     .forEach { (key, value) -> addQueryParameter(key, value) }
             }
             addQueryParameter("p", page.toString())
@@ -69,7 +69,7 @@ abstract class TioanimeH :
         return client.get(url, headers).use { it.asJsoup().toAnimesPage() }
     }
 
-    override fun getFilterList(): AnimeFilterList = TioAnimeHFilters.getFilterList(origen)
+    override fun getFilterList(): AnimeFilterList = Filters.getFilterList(origen)
 
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,
