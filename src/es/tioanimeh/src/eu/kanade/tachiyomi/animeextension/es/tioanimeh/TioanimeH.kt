@@ -23,7 +23,9 @@ import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.addListPreference
 import keiyoushi.utils.getPreferencesLazy
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 @Source
 abstract class TioanimeH :
@@ -158,7 +160,7 @@ abstract class TioanimeH :
             "okru" -> okruExtractor.videosFromUrl(url, prefix)
             "yourupload" -> yourUploadExtractor.videoFromUrl(url, headers = headers, prefix = prefix)
             "mixdrop" -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
-            "mega" -> megaExtractor.videosFromUrl(url, prefix)
+            "mega" -> megaExtractor.videosFromUrl(url.normalizeMegaUrl(), prefix)
             else -> universalExtractor.videosFromUrl(url, headers)
         }.distinctBy { it.videoUrl }
     }
@@ -228,6 +230,41 @@ abstract class TioanimeH :
             "finalizado" in status -> SAnime.COMPLETED
             else -> SAnime.UNKNOWN
         }
+    }
+
+    /**
+     * TioAnime serves Mega embeds in the legacy `!ID!KEY` form inside the path
+     * (`mega.nz/embed/!IeVyhJDZ!key...`). MegaExtractor only supports that form
+     * when it lives in the fragment (`mega.nz/#!ID!KEY`) or the modern path+fragment
+     * form (`mega.nz/embed/ID#KEY`). Normalize to the latter.
+     */
+    private fun String.normalizeMegaUrl(): String {
+        val httpUrl = this.toHttpUrlOrNull() ?: return this
+        if (httpUrl.host !in listOf("mega.nz", "mega.co.nz")) return this
+
+        val segments = httpUrl.pathSegments
+        if (segments.size < 2) return this
+
+        val type = segments[0]
+        if (type !in listOf("embed", "file")) return this
+
+        if (httpUrl.fragment != null) return this
+
+        val payload = segments.last()
+
+        val bangCount = payload.count { it == '!' }
+        if (!payload.startsWith("!") || bangCount < 2) return this
+
+        val withoutFirstBang = payload.drop(1)
+        val fileId = withoutFirstBang.substringBefore("!")
+        val key = withoutFirstBang.substringAfter("!")
+
+        return httpUrl.newBuilder()
+            .removePathSegment(segments.lastIndex)
+            .addPathSegment(fileId)
+            .fragment(key)
+            .build()
+            .toString()
     }
 
     companion object {
