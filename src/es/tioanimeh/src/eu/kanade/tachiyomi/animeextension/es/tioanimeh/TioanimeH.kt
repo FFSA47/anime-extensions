@@ -25,7 +25,6 @@ import keiyoushi.utils.getPreferencesLazy
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
 
 @Source
 abstract class TioanimeH :
@@ -50,8 +49,7 @@ abstract class TioanimeH :
     private val megaExtractor by lazy { MegaExtractor(client, headers) }
     private val universalExtractor by lazy { UniversalExtractor(client) }
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage =
-        client.get("$baseUrl/directorio?p=$page", headers).use { it.asJsoup().toAnimesPage() }
+    override suspend fun getPopularAnime(page: Int): AnimesPage = client.get("$baseUrl/directorio?p=$page", headers).use { it.asJsoup().toAnimesPage() }
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)

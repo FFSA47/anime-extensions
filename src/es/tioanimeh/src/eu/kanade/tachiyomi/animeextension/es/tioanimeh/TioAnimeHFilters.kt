@@ -13,26 +13,22 @@ object TioAnimeHFilters {
             displayName,
             vals.map { it.first }.toTypedArray(),
         ) {
-        fun toQueryParameter(name: String): Pair<String, String>? =
-            vals[state].second.takeIf { it.isNotEmpty() }?.let { name to it }
+        fun toQueryParameter(name: String): Pair<String, String>? = vals[state].second.takeIf { it.isNotEmpty() }?.let { name to it }
     }
 
     open class CheckBoxFilterList(name: String, values: List<CheckBox>) : AnimeFilter.Group<AnimeFilter.CheckBox>(name, values)
 
     private class CheckBoxVal(val value: String, name: String) : AnimeFilter.CheckBox(name, false)
 
-    private inline fun <reified R> AnimeFilterList.parseCheckbox(name: String): List<Pair<String, String>> =
-        (this.firstInstance<R>() as CheckBoxFilterList).state
-            .filter { it.state }
-            .map { "$name[]" to (it as CheckBoxVal).value }
+    private inline fun <reified R> AnimeFilterList.parseCheckbox(name: String): List<Pair<String, String>> = (this.firstInstance<R>() as CheckBoxFilterList).state
+        .filter { it.state }
+        .map { "$name[]" to (it as CheckBoxVal).value }
 
-    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): Pair<String, String>? =
-        (this.firstInstance<R>() as QueryPartFilter).toQueryParameter(name)
+    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): Pair<String, String>? = (this.firstInstance<R>() as QueryPartFilter).toQueryParameter(name)
 
     private fun Array<Pair<String, String>>.toCheckBoxVal(): List<CheckBox> = map { CheckBoxVal(it.second, it.first) }
 
-    private fun Pair<String, String>.withYearSuffix(): Pair<String, String> =
-        first to "$second,${Calendar.getInstance().get(Calendar.YEAR)}"
+    private fun Pair<String, String>.withYearSuffix(): Pair<String, String> = first to "$second,${Calendar.getInstance().get(Calendar.YEAR)}"
 
     internal fun getSearchParameters(filters: AnimeFilterList, origen: TioAnimeHFiltersData.ORIGEN): List<Pair<String, String>> {
         if (filters.isEmpty()) return emptyList()
