@@ -3,73 +3,54 @@ package eu.kanade.tachiyomi.animeextension.es.tioanimeh
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter.CheckBox
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import keiyoushi.utils.firstInstance
 import java.util.Calendar
 
 object TioAnimeHFilters {
+
     open class QueryPartFilter(displayName: String, val vals: Array<Pair<String, String>>) :
         AnimeFilter.Select<String>(
             displayName,
             vals.map { it.first }.toTypedArray(),
         ) {
-        fun toQueryPart(name: String) = vals[state].second.takeIf { it.isNotEmpty() }?.let { "&$name=${vals[state].second}" } ?: run { "" }
+        fun toQueryParameter(name: String): Pair<String, String>? =
+            vals[state].second.takeIf { it.isNotEmpty() }?.let { name to it }
     }
 
     open class CheckBoxFilterList(name: String, values: List<CheckBox>) : AnimeFilter.Group<AnimeFilter.CheckBox>(name, values)
 
-    private class CheckBoxVal(name: String, state: Boolean = false) : AnimeFilter.CheckBox(name, state)
+    private class CheckBoxVal(val value: String, name: String) : AnimeFilter.CheckBox(name, false)
 
-    private inline fun <reified R> AnimeFilterList.parseCheckbox(
-        options: Array<Pair<String, String>>,
-        name: String,
-    ): String = (this.getFirst<R>() as CheckBoxFilterList).state
-        .mapNotNull { checkbox ->
-            if (checkbox.state) {
-                options.find { it.first == checkbox.name }!!.second
-            } else {
-                null
-            }
-        }.joinToString("&$name[]=").let {
-            if (it.isBlank()) {
-                ""
-            } else {
-                "&$name[]=$it"
-            }
-        }
+    private inline fun <reified R> AnimeFilterList.parseCheckbox(name: String): List<Pair<String, String>> =
+        (this.firstInstance<R>() as CheckBoxFilterList).state
+            .filter { it.state }
+            .map { "$name[]" to (it as CheckBoxVal).value }
 
-    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): String = (this.getFirst<R>() as QueryPartFilter).toQueryPart(name)
+    private inline fun <reified R> AnimeFilterList.asQueryPart(name: String): Pair<String, String>? =
+        (this.firstInstance<R>() as QueryPartFilter).toQueryParameter(name)
 
-    private inline fun <reified R> AnimeFilterList.getFirst(): R = this.filterIsInstance<R>().first()
+    private fun Array<Pair<String, String>>.toCheckBoxVal(): List<CheckBox> = map { CheckBoxVal(it.second, it.first) }
 
-    private fun String.changePrefix() = this.takeIf { it.startsWith("&") }?.let { this.replaceFirst("&", "?") } ?: run { this }
+    private fun Pair<String, String>.withYearSuffix(): Pair<String, String> =
+        first to "$second,${Calendar.getInstance().get(Calendar.YEAR)}"
 
-    data class FilterSearchParams(val filter: String = "") {
-        fun getQuery() = filter.changePrefix()
-    }
+    internal fun getSearchParameters(filters: AnimeFilterList, origen: TioAnimeHFiltersData.ORIGEN): List<Pair<String, String>> {
+        if (filters.isEmpty()) return emptyList()
 
-    private fun Array<Pair<String, String>>.toCheckBoxVal(): List<CheckBox> = map { CheckBoxVal(it.first, false) }
-
-    private fun String.addSuffix(): String = takeIf { it.isNotBlank() }?.let { "$it,${Calendar.getInstance().get(Calendar.YEAR)}" } ?: this
-
-    internal fun getSearchParameters(filters: AnimeFilterList, origen: TioAnimeHFiltersData.ORIGEN): FilterSearchParams {
-        if (filters.isEmpty()) return FilterSearchParams()
-
-        val strFilter = buildString {
+        return buildList {
             when (origen) {
                 TioAnimeHFiltersData.ORIGEN.ANIME -> {
-                    append(filters.parseCheckbox<TypesFilter>(TioAnimeHFiltersData.TYPES, "type"))
-                    append(filters.parseCheckbox<AnimeGenresFilter>(TioAnimeHFiltersData.ANIME_GENRES, "genero"))
-                    append(filters.asQueryPart<YearsFilter>("year").addSuffix())
-                    append(filters.asQueryPart<StatesFilter>("status"))
-                    append(filters.asQueryPart<SortFilter>("sort"))
+                    addAll(filters.parseCheckbox<TypesFilter>("type"))
+                    addAll(filters.parseCheckbox<AnimeGenresFilter>("genero"))
+                    filters.asQueryPart<YearsFilter>("year")?.let { add(it.withYearSuffix()) }
+                    filters.asQueryPart<StatesFilter>("status")?.let(::add)
+                    filters.asQueryPart<SortFilter>("sort")?.let(::add)
                 }
-
                 else -> {
-                    append(filters.asQueryPart<HentaiGenresFilter>("genero"))
+                    filters.asQueryPart<HentaiGenresFilter>("genero")?.let(::add)
                 }
             }
         }
-
-        return FilterSearchParams(strFilter)
     }
 
     private val ANIME_FILTER_LIST get() = AnimeFilterList(
@@ -92,15 +73,10 @@ object TioAnimeHFilters {
     }
 
     class TypesFilter : CheckBoxFilterList("Tipo", TioAnimeHFiltersData.TYPES.toCheckBoxVal())
-
     class AnimeGenresFilter : CheckBoxFilterList("Género", TioAnimeHFiltersData.ANIME_GENRES.toCheckBoxVal())
-
     class HentaiGenresFilter : QueryPartFilter("Género", TioAnimeHFiltersData.HENTAI_GENRES)
-
     class YearsFilter : QueryPartFilter("Año", TioAnimeHFiltersData.YEARS)
-
     class StatesFilter : QueryPartFilter("Estado", TioAnimeHFiltersData.STATES)
-
     class SortFilter : QueryPartFilter("Orden", TioAnimeHFiltersData.SORT)
 
     object TioAnimeHFiltersData {
