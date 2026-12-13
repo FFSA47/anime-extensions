@@ -9,7 +9,7 @@ yuzono {
     theme = "dooplay"
     versionCode = 1
     contentWarning = ContentWarning.SAFE
-    libVersion = "16"
+    libVersion = "14"
 
     source {
         lang = "es"
