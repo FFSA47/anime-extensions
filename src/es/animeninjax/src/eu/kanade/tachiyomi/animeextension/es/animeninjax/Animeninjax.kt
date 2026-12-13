@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension.es.animeninjax
 
 import android.util.Base64
+import keiyoushi.utils.firstInstanceOrNull
 import androidx.preference.PreferenceScreen
 import aniyomi.lib.doodextractor.DoodExtractor
 import aniyomi.lib.filemoonextractor.FilemoonExtractor
@@ -78,22 +79,76 @@ abstract class Animeninjax :
 
     // ============================== Search ==============================
 
-    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
-        val url = baseUrl.toHttpUrl().newBuilder().apply {
-            addQueryParameter("s", query)
-            if (page > 1) {
-                addPathSegment("page")
-                addPathSegment(page.toString())
-            }
-        }.build()
+// Reemplazar el método getSearchAnime por:
+override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage {
+    val genre = filters.firstInstanceOrNull<Filters.GenreFilter>()?.toUriPart()
+    val year = filters.firstInstanceOrNull<Filters.YearFilter>()?.toUriPart()
+    val type = filters.firstInstanceOrNull<Filters.TypeFilter>()?.toUriPart()
 
-        val document = client.get(url, headers).use { it.asJsoup() }
-        return AnimesPage(
-            document.select(SEARCH_SELECTOR).map(::animeFromSearchElement),
-            document.selectFirst(NEXT_PAGE_SELECTOR) != null,
-        )
+    val url = when {
+        // Búsqueda por texto tiene prioridad
+        query.isNotBlank() -> {
+            val builder = "$baseUrl/".toHttpUrl().newBuilder()
+                .addQueryParameter("s", query)
+            if (page > 1) {
+                builder.addPathSegment("page").addPathSegment(page.toString())
+            }
+            builder.build()
+        }
+        // Filtro por género
+        !genre.isNullOrEmpty() -> {
+            "$baseUrl/genero/$genre/".toHttpUrl().newBuilder().apply {
+                if (page > 1) {
+                    addPathSegment("page")
+                    addPathSegment(page.toString())
+                }
+            }.build()
+        }
+        // Filtro por año
+        !year.isNullOrEmpty() -> {
+            "$baseUrl/release/$year/".toHttpUrl().newBuilder().apply {
+                if (page > 1) {
+                    addPathSegment("page")
+                    addPathSegment(page.toString())
+                }
+            }.build()
+        }
+        // Filtro por tipo (serie/película)
+        !type.isNullOrEmpty() -> {
+            "$baseUrl/$type/".toHttpUrl().newBuilder().apply {
+                if (page > 1) {
+                    addPathSegment("page")
+                    addPathSegment(page.toString())
+                }
+            }.build()
+        }
+        // Sin filtros ni búsqueda → listado popular
+        else -> {
+            "$baseUrl/anime/".toHttpUrl().newBuilder().apply {
+                if (page > 1) {
+                    addPathSegment("page")
+                    addPathSegment(page.toString())
+                }
+            }.build()
+        }
     }
 
+    val document = client.get(url, headers).use { it.asJsoup() }
+
+    // Los resultados de búsqueda tienen una estructura diferente
+    val animes = if (query.isNotBlank()) {
+        document.select(SEARCH_RESULT_SELECTOR).map(::animeFromSearchElement)
+    } else {
+        document.select(POPULAR_SELECTOR).map(::animeFromElement)
+    }
+
+    return AnimesPage(
+        animes,
+        document.selectFirst(NEXT_PAGE_SELECTOR) != null,
+    )
+}
+     
+    override fun getFilterList(): AnimeFilterList = Filters.FILTER_LIST
     // ============================== Details + Episodes ==============================
 
     override suspend fun fetchAnimeUpdate(
@@ -356,6 +411,15 @@ abstract class Animeninjax :
         private const val POPULAR_SELECTOR = "div#archive-content article.item.tvshows"
         private const val LATEST_SELECTOR = "div#archive-content article.item.se.episodes"
         private const val SEARCH_SELECTOR = "div.result-item, article.w_item_a"
+        private const val SEARCH_RESULT_SELECTOR = "div.result-item article"
+        private fun animeFromSearchElement(element: Element): SAnime = SAnime.create().apply {
+           val link = element.selectFirst("a[href]") ?: return@apply
+           setUrlWithoutDomain(link.absUrl("href"))
+           title = element.selectFirst("div.details div.title a")?.text()
+               ?: element.selectFirst("a")?.text().orEmpty()
+           thumbnail_url = element.selectFirst("img")?.absUrl("src")
+        }
+        
         private const val NEXT_PAGE_SELECTOR = "div.pagination a.arrow_pag"
 
         private val EPISODE_NUMBER_REGEX = Regex("""(\d+)\s*-\s*(\d+)""")
