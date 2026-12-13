@@ -24,8 +24,6 @@ abstract class Animeninjax : DooPlay() {
 
     // ============================== Preferences ==============================
 
-    override val preferences by lazy { super.preferences }
-
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         super.setupPreferenceScreen(screen)
 
