@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension.es.animeninjax
 
 import android.util.Base64
+import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
 import aniyomi.lib.doodextractor.DoodExtractor
 import aniyomi.lib.filemoonextractor.FilemoonExtractor
@@ -9,41 +10,54 @@ import aniyomi.lib.mixdropextractor.MixDropExtractor
 import aniyomi.lib.mp4uploadextractor.Mp4uploadExtractor
 import aniyomi.lib.universalextractor.UniversalExtractor
 import aniyomi.lib.voeextractor.VoeExtractor
-import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
-import eu.kanade.tachiyomi.animesource.model.Hoster
-import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.multisrc.dooplay.DooPlay
+import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
-import keiyoushi.network.get
-import keiyoushi.network.post
-import keiyoushi.utils.addListPreference
-import keiyoushi.utils.getPreferencesLazy
 import okhttp3.FormBody
+import okhttp3.Response
 import org.json.JSONObject
 
 @Source
-abstract class Animeninjax :
-    DooPlay(),
-    ConfigurableAnimeSource {
+abstract class Animeninjax : DooPlay() {
 
-    private val preferences by getPreferencesLazy()
+    // ============================== Preferences ==============================
 
-    // ============================== Extractors ==============================
+    override val preferences by lazy { super.preferences }
 
-    private val voeExtractor by lazy { VoeExtractor(client, headers) }
-    private val filemoonExtractor by lazy { FilemoonExtractor(client) }
-    private val doodExtractor by lazy { DoodExtractor(client) }
-    private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
-    private val megaExtractor by lazy { MegaExtractor(client, headers) }
-    private val mixDropExtractor by lazy { MixDropExtractor(client) }
-    private val universalExtractor by lazy { UniversalExtractor(client) }
+    override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        super.setupPreferenceScreen(screen)
 
-    // ============================== Hosters ==============================
+        ListPreference(screen.context).apply {
+            key = PREF_SERVER_KEY
+            title = "Preferred server"
+            entries = SERVER_NAMES.toTypedArray()
+            entryValues = SERVER_NAMES.toTypedArray()
+            setDefaultValue(PREF_SERVER_DEFAULT)
+            summary = "%s"
+            setOnPreferenceChangeListener { _, newValue ->
+                preferences.edit().putString(key, newValue as String).commit()
+            }
+        }.also(screen::addPreference)
 
-    override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
-        val document = client.get("$baseUrl${episode.url}", headers).use { it.asJsoup() }
+        ListPreference(screen.context).apply {
+            key = PREF_LANG_KEY
+            title = "Preferred language"
+            entries = PREF_LANG_ENTRIES.toTypedArray()
+            entryValues = PREF_LANG_VALUES.toTypedArray()
+            setDefaultValue(PREF_LANG_DEFAULT)
+            summary = "%s"
+            setOnPreferenceChangeListener { _, newValue ->
+                preferences.edit().putString(key, newValue as String).commit()
+            }
+        }.also(screen::addPreference)
+    }
+
+    // ============================== Video List ==============================
+
+    override fun videoListParse(response: Response): List<Video> {
+        val document = response.asJsoup()
 
         val playerOption = document.selectFirst("li.dooplay_player_option")
             ?: return emptyList()
@@ -53,7 +67,7 @@ abstract class Animeninjax :
         val type = playerOption.attr("data-type")
 
         val embedUrl = fetchEmbedUrl(postId, nume, type) ?: return emptyList()
-        val iframeDoc = client.get(embedUrl, headers).use { it.asJsoup() }
+        val iframeDoc = client.newCall(GET(embedUrl, headers)).execute().asJsoup()
 
         val mspDataScript = iframeDoc.selectFirst("script#msp-data")?.data()
             ?: return emptyList()
@@ -63,14 +77,13 @@ abstract class Animeninjax :
         if (pk.isBlank()) return emptyList()
 
         val preferredLang = preferences.getString(PREF_LANG_KEY, PREF_LANG_DEFAULT)!!
-        val hosters = mutableListOf<Hoster>()
+        val videos = mutableListOf<Video>()
 
         val langs = mspJson.optJSONArray("langs") ?: return emptyList()
 
         for (i in 0 until langs.length()) {
             val lang = langs.getJSONObject(i)
             val langCode = lang.optString("code", "")
-            val langName = lang.optString("name", "")
 
             if (preferredLang != "all" && langCode != preferredLang) continue
 
@@ -92,20 +105,37 @@ abstract class Animeninjax :
                     else -> langCode
                 }
 
-                hosters.add(
-                    Hoster(
-                        hosterUrl = realUrl,
-                        hosterName = "$serverName ($langLabel)",
-                        internalData = serverName.lowercase(),
-                    ),
-                )
+                val prefix = "$serverName ($langLabel) - "
+                val serverVideos = extractVideos(realUrl, serverName.lowercase(), prefix)
+                videos.addAll(serverVideos)
             }
         }
 
-        return hosters
+        return videos.distinctBy { it.videoUrl }
     }
 
-    private suspend fun fetchEmbedUrl(postId: String, nume: String, type: String): String? {
+    override fun videoFromElement(element: org.jsoup.nodes.Element): Video =
+        throw UnsupportedOperationException()
+
+    override fun videoListSelector(): String = throw UnsupportedOperationException()
+
+    // ============================== Sorting ==============================
+
+    override fun List<Video>.sortVideos(): List<Video> {
+        val quality = preferences.getString(prefQualityKey, prefQualityDefault)!!
+        val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
+        return sortedWith(
+            compareBy<Video>(
+                { it.videoTitle.lowercase().contains(server.lowercase()) },
+                { it.videoTitle.contains(quality) },
+                { RESOLUTION_REGEX.find(it.videoTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0 },
+            ),
+        ).reversed()
+    }
+
+    // ============================== Helpers ==============================
+
+    private fun fetchEmbedUrl(postId: String, nume: String, type: String): String? {
         val formBody = FormBody.Builder()
             .add("action", "doo_player_ajax")
             .add("post", postId)
@@ -114,80 +144,14 @@ abstract class Animeninjax :
             .build()
 
         return runCatching {
-            client.post("$baseUrl/wp-admin/admin-ajax.php", formBody).use { response ->
-                val json = JSONObject(response.body.string())
-                json.optString("embed_url", "").takeIf { it.isNotEmpty() }
-            }
+            client.newCall(POST("$baseUrl/wp-admin/admin-ajax.php", headers, formBody))
+                .execute()
+                .use { resp ->
+                    val json = JSONObject(resp.body.string())
+                    json.optString("embed_url", "").takeIf { it.isNotEmpty() }
+                }
         }.getOrNull()
     }
-
-    override fun List<Hoster>.sortHosters(): List<Hoster> {
-        val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
-        return sortedByDescending { it.hosterName.lowercase().contains(server.lowercase()) }
-    }
-
-    // ============================== Videos ==============================
-
-    override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
-        val url = hoster.hosterUrl
-        val serverName = hoster.internalData.orEmpty()
-        val prefix = "${hoster.hosterName} - "
-
-        return when {
-            "voe" in serverName -> voeExtractor.videosFromUrl(url, prefix)
-            "filemoon" in serverName -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
-            "doodstream" in serverName -> doodExtractor.videosFromUrl(url, prefix)
-            "mp4upload" in serverName -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = prefix)
-            "mega" in serverName -> megaExtractor.videosFromUrl(url, prefix)
-            "mixdrop" in serverName -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
-            else -> universalExtractor.videosFromUrl(url, headers)
-        }.distinctBy { it.videoUrl }
-    }
-
-    override fun List<Video>.sortVideos(): List<Video> {
-        val quality = preferences.getString(PREF_QUALITY_KEY, PREF_QUALITY_DEFAULT)!!
-        return sortedWith(
-            compareBy<Video>(
-                { it.videoTitle.contains(quality) },
-                { RESOLUTION_REGEX.find(it.videoTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0 },
-            ),
-        ).reversed()
-    }
-
-    // ============================== Preferences ==============================
-
-    override fun setupPreferenceScreen(screen: PreferenceScreen) {
-        super.setupPreferenceScreen(screen)
-
-        screen.addListPreference(
-            key = PREF_SERVER_KEY,
-            title = "Preferred server",
-            entries = SERVER_NAMES,
-            entryValues = SERVER_NAMES,
-            default = PREF_SERVER_DEFAULT,
-            summary = "%s",
-        )
-
-        screen.addListPreference(
-            key = PREF_QUALITY_KEY,
-            title = "Preferred quality",
-            entries = PREF_QUALITY_ENTRIES,
-            entryValues = PREF_QUALITY_VALUES,
-            default = PREF_QUALITY_DEFAULT,
-            summary = "%s",
-        )
-
-        screen.addListPreference(
-            key = PREF_LANG_KEY,
-            title = "Preferred language",
-            entries = PREF_LANG_ENTRIES,
-            entryValues = PREF_LANG_VALUES,
-            default = PREF_LANG_DEFAULT,
-            summary = "%s",
-        )
-    }
-
-    // ============================== Helpers ==============================
 
     private fun decodeUrl(encoded: String, pk: String): String {
         return runCatching {
@@ -201,18 +165,35 @@ abstract class Animeninjax :
         }.getOrDefault("")
     }
 
+    private fun extractVideos(url: String, serverName: String, prefix: String): List<Video> {
+        return when {
+            "voe" in serverName -> voeExtractor.videosFromUrl(url, prefix)
+            "filemoon" in serverName -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
+            "doodstream" in serverName -> doodExtractor.videosFromUrl(url, prefix)
+            "mp4upload" in serverName -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = prefix)
+            "mega" in serverName -> megaExtractor.videosFromUrl(url, prefix)
+            "mixdrop" in serverName -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
+            else -> universalExtractor.videosFromUrl(url, headers)
+        }
+    }
+
+    // ============================== Extractors ==============================
+
+    private val voeExtractor by lazy { VoeExtractor(client, headers) }
+    private val filemoonExtractor by lazy { FilemoonExtractor(client) }
+    private val doodExtractor by lazy { DoodExtractor(client) }
+    private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
+    private val megaExtractor by lazy { MegaExtractor(client, headers) }
+    private val mixDropExtractor by lazy { MixDropExtractor(client) }
+    private val universalExtractor by lazy { UniversalExtractor(client) }
+
     companion object {
         private const val PREF_SERVER_KEY = "preferred_server"
         private const val PREF_SERVER_DEFAULT = "Voe"
         private val SERVER_NAMES = listOf(
             "Voe", "Mp4Upload", "FileMoon", "DoodStream",
-            "MixDrop", "Mega", "SaveFiles",
+            "MixDrop", "Mega",
         )
-
-        private const val PREF_QUALITY_KEY = "preferred_quality"
-        private const val PREF_QUALITY_DEFAULT = "1080"
-        private val PREF_QUALITY_ENTRIES = listOf("1080p", "720p", "480p", "360p")
-        private val PREF_QUALITY_VALUES = listOf("1080", "720", "480", "360")
 
         private const val PREF_LANG_KEY = "preferred_language"
         private const val PREF_LANG_DEFAULT = "all"
