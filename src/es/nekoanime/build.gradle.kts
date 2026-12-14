@@ -11,6 +11,6 @@ yuzono {
     libVersion = "16"
     source {
         lang = "es"
-        baseUrl = "https://nekoanime.mx/"
+        baseUrl = "https://nekoanime.mx"
     }
 }
