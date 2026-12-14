@@ -6,7 +6,6 @@ import androidx.preference.PreferenceScreen
 import aniyomi.lib.doodextractor.DoodExtractor
 import aniyomi.lib.filemoonextractor.FilemoonExtractor
 import aniyomi.lib.megaextractor.MegaExtractor
-import aniyomi.lib.mixdropextractor.MixDropExtractor
 import aniyomi.lib.mp4uploadextractor.Mp4uploadExtractor
 import aniyomi.lib.streamtapeextractor.StreamTapeExtractor
 import aniyomi.lib.streamwishextractor.StreamWishExtractor
@@ -142,8 +141,6 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
         "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
         "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
         "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-        "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
-        "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
         "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
         "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
         "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
@@ -157,7 +154,6 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
         "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im", "byse"),
         "doodstream" to listOf("doodstream", "dood.", "ds2play", "doods.", "ds2video", "dooood", "d000d", "d0000d"),
         "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
-        "mixdrop" to listOf("mixdrop"),
         "uqload" to listOf("uqload"),
         "mp4upload" to listOf("mp4upload"),
         "vidhide" to listOf("ahvsh", "streamhide", "guccihide", "streamvid", "vidhide", "kinoger", "smoothpre", "dhtpre", "peytonepre", "earnvids", "ryderjet"),
@@ -295,7 +291,7 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
 
         private const val PREF_SERVER_KEY = "preferred_server"
         private const val PREF_SERVER_DEFAULT = "Voe"
-        private val SERVER_LIST = arrayOf("Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop", "Uqload", "Mega", "StreamTape", "VidHide", "StreamWish")
+        private val SERVER_LIST = arrayOf("Voe", "FileMoon", "DoodStream", "Mp4Upload", "Uqload", "Mega", "StreamTape", "VidHide", "StreamWish")
     }
 
     // ============================== Extractors ============================
@@ -303,7 +299,6 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
     private val filemoonExtractor by lazy { FilemoonExtractor(client) }
     private val doodExtractor by lazy { DoodExtractor(client) }
     private val streamTapeExtractor by lazy { StreamTapeExtractor(client) }
-    private val mixDropExtractor by lazy { MixDropExtractor(client) }
     private val uqloadExtractor by lazy { UqloadExtractor(client) }
     private val vidHideExtractor by lazy { VidHideExtractor(client, headers) }
     private val streamWishExtractor by lazy { StreamWishExtractor(client, headers) }
