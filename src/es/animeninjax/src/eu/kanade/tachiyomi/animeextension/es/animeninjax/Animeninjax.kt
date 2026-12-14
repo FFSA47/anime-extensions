@@ -151,15 +151,7 @@ override fun videoListParse(response: Response): List<Video> {
         "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
         "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
         else -> universalExtractor.videosFromUrl(url, headers)
-    }.distinctBy { it.videoUrl }            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
-            "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
-            "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
-            "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
-            "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
-            // UniversalExtractor como fallback, o emptyList() si no lo tienes declarado
-            else -> universalExtractor.videosFromUrl(url, headers)
-        }
-    }
+    }.distinctBy { it.videoUrl }
      
     private val conventions = listOf(
         "darkanimes" to listOf("darkanimes", "multiserver"),
