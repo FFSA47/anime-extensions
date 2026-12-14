@@ -316,7 +316,7 @@ override fun videoListParse(response: Response): List<Video> {
         private val SERVER_LIST = arrayOf(
             "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
             "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
-        )
+            }
 }
 
     // ============================== Extractors ============================
