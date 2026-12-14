@@ -15,8 +15,9 @@ import eu.kanade.tachiyomi.multisrc.dooplay.DooPlay
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
+import kotlinx.coroutines.runBlocking
 import okhttp3.FormBody
-import okhttp3.Response
+import okhttp3.Request
 import org.json.JSONObject
 
 @Source
@@ -54,7 +55,7 @@ abstract class Animeninjax : DooPlay() {
 
     // ============================== Video List ==============================
 
-    override fun videoListParse(response: Response): List<Video> {
+    override fun videoListParse(response: okhttp3.Response): List<Video> {
         val document = response.asJsoup()
 
         val playerOption = document.selectFirst("li.dooplay_player_option")
@@ -65,7 +66,15 @@ abstract class Animeninjax : DooPlay() {
         val type = playerOption.attr("data-type")
 
         val embedUrl = fetchEmbedUrl(postId, nume, type) ?: return emptyList()
-        val iframeDoc = client.newCall(GET(embedUrl, headers)).execute().asJsoup()
+
+        // Fetch del iframe de darkanimes (API legacy = síncrona)
+        val iframeRequest = Request.Builder()
+            .url(embedUrl)
+            .headers(headers)
+            .get()
+            .build()
+
+        val iframeDoc = client.newCall(iframeRequest).execute().asJsoup()
 
         val mspDataScript = iframeDoc.selectFirst("script#msp-data")?.data()
             ?: return emptyList()
@@ -163,17 +172,22 @@ abstract class Animeninjax : DooPlay() {
         }.getOrDefault("")
     }
 
-    private fun extractVideos(url: String, serverName: String, prefix: String): List<Video> {
-        return when {
-            "voe" in serverName -> voeExtractor.videosFromUrl(url, prefix)
-            "filemoon" in serverName -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
-            "doodstream" in serverName -> doodExtractor.videosFromUrl(url, prefix)
-            "mp4upload" in serverName -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = prefix)
-            "mega" in serverName -> megaExtractor.videosFromUrl(url, prefix)
-            "mixdrop" in serverName -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
-            else -> universalExtractor.videosFromUrl(url, headers)
+    /**
+     * Los extractores son suspend pero videoListParse es síncrono (API legacy).
+     * runBlocking permite llamarlos desde un contexto no-suspend.
+     */
+    private fun extractVideos(url: String, serverName: String, prefix: String): List<Video> =
+        runBlocking {
+            when {
+                "voe" in serverName -> voeExtractor.videosFromUrl(url, prefix)
+                "filemoon" in serverName -> filemoonExtractor.videosFromUrl(url, prefix = prefix)
+                "doodstream" in serverName -> doodExtractor.videosFromUrl(url, prefix)
+                "mp4upload" in serverName -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = prefix)
+                "mega" in serverName -> megaExtractor.videosFromUrl(url, prefix)
+                "mixdrop" in serverName -> mixDropExtractor.videosFromUrl(url, prefix = prefix)
+                else -> universalExtractor.videosFromUrl(url, headers)
+            }
         }
-    }
 
     // ============================== Extractors ==============================
 
