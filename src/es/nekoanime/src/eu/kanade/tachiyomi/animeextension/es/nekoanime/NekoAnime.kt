@@ -10,6 +10,8 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.awaitSuccess
 import keiyoushi.annotation.Source
 import keiyoushi.network.rateLimit
 import keiyoushi.source.AniSource
@@ -18,6 +20,7 @@ import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.get
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -50,6 +53,8 @@ abstract class NekoAnime :
         .set("X-Requested-With", "XMLHttpRequest")
         .build()
 
+    // ============================== Popular ===============================
+
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
         return client.get(baseUrl, headers).use { popularParse(it) }
@@ -67,6 +72,8 @@ abstract class NekoAnime :
         }.filter { it.title.isNotBlank() && it.url.isNotBlank() }
         return AnimesPage(animes, false)
     }
+
+    // =============================== Latest ===============================
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
@@ -87,6 +94,8 @@ abstract class NekoAnime :
             .distinctBy { it.url }
         return AnimesPage(episodes, false)
     }
+
+    // =============================== Search ===============================
 
     override suspend fun getSearchAnime(
         page: Int,
@@ -123,6 +132,8 @@ abstract class NekoAnime :
 
     override fun getFilterList(): AnimeFilterList = Filters.FILTER_LIST
 
+    // =========================== Anime Details ============================
+
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,
         episodes: List<SEpisode>,
@@ -152,7 +163,6 @@ abstract class NekoAnime :
             .takeIf { it.isNotBlank() } ?: anime.genre
         status = document.selectFirst(".air_status")?.text().let(::parseStatus)
             .takeIf { it != SAnime.UNKNOWN } ?: anime.status
-        author = document.selectFirst(".ani-status .span_text")?.parent()?.text()
         initialized = true
     }
 
@@ -181,6 +191,8 @@ abstract class NekoAnime :
             }
         }.sortedByDescending { it.episode_number }
     }
+
+    // ============================ Hosters =============================
 
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val episodeUrl = "$baseUrl${episode.url}"
@@ -226,6 +238,8 @@ abstract class NekoAnime :
         val preferred = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
         return sortedByDescending { it.hosterName == preferred }
     }
+
+    // ============================ Videos ==============================
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val parts = hoster.internalData.split("|")
@@ -304,6 +318,8 @@ abstract class NekoAnime :
         )
     }
 
+    // ============================ Settings ============================
+
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         ListPreference(screen.context).apply {
             key = PREF_SERVER_KEY
@@ -323,6 +339,8 @@ abstract class NekoAnime :
             summary = "%s"
         }.also(screen::addPreference)
     }
+
+    // ============================ Utilities ============================
 
     private fun parseStatus(status: String?): Int {
         val s = status?.lowercase().orEmpty()
@@ -368,3 +386,40 @@ abstract class NekoAnime :
         private val TRAILING_COMMA_REGEX = Regex(""",\s*([\]}])""")
     }
 }
+
+// ============================ Data Classes (DTOs) ============================
+
+@Serializable
+data class ServersApiResponse(
+    val servers: String,
+    val randomApiKey: String = "",
+    val userEpisode: UserEpisodeDto? = null,
+    val data: AnimeDataDto? = null,
+    val episodes: String = "[]",
+)
+
+@Serializable
+data class UserEpisodeDto(
+    val isViewed: Boolean = false,
+    val playPosition: Long = 0,
+    val duration: Long = 0,
+)
+
+@Serializable
+data class AnimeDataDto(
+    val title: String = "",
+    val type: String = "",
+    val source: String = "",
+)
+
+@Serializable
+data class VideoApiResponse(
+    val local: Boolean = false,
+    val server: String = "",
+    val slash: String = "/",
+    val type: String = "",
+    val id: String = "",
+    val numbercod: String = "",
+    val session: String = "",
+    val hls: Boolean = false,
+)
