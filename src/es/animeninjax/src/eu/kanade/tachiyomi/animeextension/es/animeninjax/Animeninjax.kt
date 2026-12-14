@@ -20,15 +20,14 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.multisrc.dooplay.DooPlay
-import eu.kanade.tachiyomi.multisrc.dooplay.FilterItems
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
-import keiyoushi.utils.bodyString
 import keiyoushi.utils.parallelCatchingFlatMapBlocking
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -42,7 +41,9 @@ abstract class Animeninjax : DooPlay() {
         headers,
     )
 
-    override fun popularAnimeSelector() = "div#archive-content article.item"
+    override fun popularAnimeSelector() = "div#archive-content article.item.tvshows"
+
+    override fun popularAnimeNextPageSelector() = "div.pagination a.arrow_pag, div.resppages a"
 
     override fun popularAnimeFromElement(element: Element): SAnime = SAnime.create().apply {
         val link = element.selectFirst("div.poster a") ?: element.selectFirst("a")!!
@@ -52,8 +53,6 @@ abstract class Animeninjax : DooPlay() {
             ?: element.selectFirst("div.data h3")?.text().orEmpty()
         thumbnail_url = element.selectFirst("div.poster img")?.getImageUrl()
     }
-
-    override fun popularAnimeNextPageSelector() = "div.pagination a.arrow_pag, div.resppages a"
 
     // =============================== Latest ===============================
 
@@ -67,12 +66,12 @@ abstract class Animeninjax : DooPlay() {
     override fun latestUpdatesSelector() = "div#archive-content article.item"
 
     override fun latestUpdatesFromElement(element: Element): SAnime = SAnime.create().apply {
-        val episodeUrl = element.selectFirst("div.poster a")!!.absUrl("href")
-        val episodeSlug = episodeUrl.substringAfterLast("/").removeSuffix("/")
-        val animeSlug = episodeSlug
+        val episodeLink = element.selectFirst("div.poster a")!!.absUrl("href")
+        val slug = episodeLink.substringAfterLast("/").removeSuffix("/")
             .replace(Regex("""-episodio-\d+$"""), "")
             .replace(Regex("""-s\d+$"""), "")
-        setUrlWithoutDomain("/anime/$animeSlug/")
+            .replace(Regex("""-\d+$"""), "")
+        setUrlWithoutDomain("/anime/$slug/")
         title = element.selectFirst("div.data h3")!!.text()
         thumbnail_url = element.selectFirst("div.poster img")?.getImageUrl()
     }
@@ -81,7 +80,6 @@ abstract class Animeninjax : DooPlay() {
 
     override fun latestUpdatesParse(response: Response): AnimesPage {
         val document = response.asJsoup()
-        fetchGenresList()
         val animes = document.select(latestUpdatesSelector())
             .map(::latestUpdatesFromElement)
             .distinctBy { it.url }
@@ -102,7 +100,6 @@ abstract class Animeninjax : DooPlay() {
 
     override val episodeMovieText = "Película"
     override val episodeSeasonPrefix = "Temporada"
-    override val episodeNumberRegex by lazy { Regex("""(\d+(?:\.\d+)?)$""") }
 
     override fun episodeListParse(response: Response): List<SEpisode> {
         val doc = getRealAnimeDoc(response.asJsoup())
@@ -140,36 +137,36 @@ abstract class Animeninjax : DooPlay() {
         }?.first
 
         return when (matched) {
-            "multiserver" -> extractFromMulti(url)
+            "darkanimes" -> extractFromMulti(url)
             "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
             "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
             "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-            "mixdrop" -> mixDropExtractor.videosFromUrl(url, prefix = "$lang ")
+            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
             "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
             "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
             "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
             "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
             "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
             "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
-            else -> emptyList()
-        }
+            else -> universalExtractor.videosFromUrl(url, headers)
+        }.distinctBy { it.videoUrl }
     }
 
     private val conventions = listOf(
-        "multiserver" to listOf("darkanimes", "multiserver", "saidochesto"),
-        "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im"),
+        "darkanimes" to listOf("darkanimes", "multiserver"),
+        "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im", "byse"),
         "doodstream" to listOf("doodstream", "dood.", "ds2play", "doods.", "ds2video", "dooood", "d000d", "d0000d"),
         "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
         "mixdrop" to listOf("mixdrop"),
         "uqload" to listOf("uqload"),
         "mp4upload" to listOf("mp4upload"),
         "vidhide" to listOf("ahvsh", "streamhide", "guccihide", "streamvid", "vidhide", "kinoger", "smoothpre", "dhtpre", "peytonepre", "earnvids", "ryderjet"),
-        "streamwish" to listOf("wishembed", "streamwish", "strwish", "wish", "Kswplayer", "Swhoi", "Multimovies", "Uqloads", "neko-stream", "swdyu", "iplayerhls", "streamgg"),
-        "voe" to listOf("voe", "tubelessceliolymph", "simpulumlamerop", "urochsunloath", "nathanfromsubject", "metagnathtuggers", "donaldlineelse"),
+        "streamwish" to listOf("wishembed", "streamwish", "strwish", "wish", "kswplayer", "swhoi", "multimovies", "neko-stream", "swdyu", "iplayerhls", "streamgg"),
+        "voe" to listOf("voe", "voesx", "tubelessceliolymph", "simpulumlamerop", "urochsunloath", "nathanfromsubject", "metagnathtuggers", "donaldlineelse"),
         "mega" to listOf("mega.nz", "mega.co.nz"),
     )
 
-    // --- Multiserver (darkanimes) ---
+    // ============================ Multiserver =============================
 
     private suspend fun extractFromMulti(url: String): List<Video> {
         val document = client.newCall(GET(url, headers)).awaitSuccess().asJsoup()
@@ -177,7 +174,7 @@ abstract class Animeninjax : DooPlay() {
         val mspDataScript = document.selectFirst("script#msp-data")?.data()
             ?: return emptyList()
 
-        val mspJson = org.json.JSONObject(mspDataScript)
+        val mspJson = JSONObject(mspDataScript)
         val pk = mspJson.optString("pk", "")
         if (pk.isBlank()) return emptyList()
 
@@ -210,7 +207,8 @@ abstract class Animeninjax : DooPlay() {
                     else -> langCode
                 }
 
-                videos.addAll(extractVideos(realUrl, "$serverName ($langLabel)"))
+                val prefix = "$serverName ($langLabel)"
+                videos.addAll(extractVideos(realUrl, prefix))
             }
         }
 
@@ -235,10 +233,12 @@ abstract class Animeninjax : DooPlay() {
         val num = player.attr("data-nume")
         return client.newCall(GET("$baseUrl/wp-json/dooplayer/v1/post/$id?type=$type&source=$num", headers))
             .awaitSuccess()
-            .bodyString()
-            .substringAfter("\"embed_url\":\"")
-            .substringBefore("\",")
-            .replace("\\", "")
+            .use { response ->
+                response.body.string()
+                    .substringAfter("\"embed_url\":\"")
+                    .substringBefore("\",")
+                    .replace("\\", "")
+            }
     }
 
     // =========================== Anime Details ============================
@@ -247,8 +247,6 @@ abstract class Animeninjax : DooPlay() {
         .eachText()
         .joinToString("\n")
 
-    override val additionalInfoItems = listOf("Título original", "Temporadas", "Episodios")
-
     override fun Element.getImageUrl(): String? = listOf(
         attr("abs:data-src"),
         attr("abs:data-lazy-src"),
@@ -256,21 +254,11 @@ abstract class Animeninjax : DooPlay() {
         attr("abs:src"),
     ).firstOrNull { it.isNotEmpty() && !it.startsWith("data:") }
 
+    override val additionalInfoItems = listOf("Título original", "Temporadas", "Episodios")
+
     // ============================== Filters ===============================
 
-    override fun genresListSelector() = "nav.genres ul.genres li a"
-
-    override fun genresListParse(document: Document): FilterItems {
-        val items = document.select(genresListSelector()).map {
-            val name = it.ownText().trim()
-            val value = it.attr("href")
-                .substringAfter("$baseUrl/")
-                .removeSuffix("/")
-            Pair(name, value)
-        }.toTypedArray()
-        return if (items.isEmpty()) items
-        else arrayOf(Pair(selectFilterText, "")) + items
-    }
+    override val fetchGenres = false
 
     // ============================== Settings ==============================
 
@@ -316,6 +304,20 @@ abstract class Animeninjax : DooPlay() {
     override val prefQualityValues = arrayOf("480p", "720p", "1080p")
     override val prefQualityEntries = prefQualityValues
 
+    companion object {
+        private const val PREF_LANG_KEY = "preferred_lang"
+        private const val PREF_LANG_DEFAULT = ""
+        private val PREF_LANG_ENTRIES = arrayOf("All", "Latino (LAT)", "Castellano (CAST)", "Subtitulado (JAP)")
+        private val PREF_LANG_VALUES = arrayOf("", "LAT", "ES", "SUB")
+
+        private const val PREF_SERVER_KEY = "preferred_server"
+        private const val PREF_SERVER_DEFAULT = "Voe"
+        private val SERVER_LIST = arrayOf(
+            "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
+            "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
+        )
+    }
+
     // ============================== Extractors ============================
 
     private val filemoonExtractor by lazy { FilemoonExtractor(client) }
@@ -328,18 +330,5 @@ abstract class Animeninjax : DooPlay() {
     private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
     private val voeExtractor by lazy { VoeExtractor(client, headers) }
     private val megaExtractor by lazy { MegaExtractor(client, headers) }
-
-    companion object {
-        private const val PREF_LANG_KEY = "preferred_lang"
-        private const val PREF_LANG_DEFAULT = ""
-        private val PREF_LANG_ENTRIES = arrayOf("Todos", "Latino (LAT)", "Castellano (CAST)", "Subtitulado (JAP)")
-        private val PREF_LANG_VALUES = arrayOf("", "LAT", "ES", "SUB")
-
-        private const val PREF_SERVER_KEY = "preferred_server"
-        private const val PREF_SERVER_DEFAULT = "Voe"
-        private val SERVER_LIST = arrayOf(
-            "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
-            "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
-        )
-    }
+    private val universalExtractor by lazy { UniversalExtractor(client) }
 }
