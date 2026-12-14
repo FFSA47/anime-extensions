@@ -24,6 +24,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import keiyoushi.utils.useAsJsoup
 import eu.kanade.tachiyomi.util.asJsoup
+import keiyoushi.utils.useAsJsoup
 import keiyoushi.annotation.Source
 import keiyoushi.utils.parallelCatchingFlatMapBlocking
 import okhttp3.Request
@@ -138,17 +139,14 @@ override fun videoListParse(response: Response): List<Video> {
          "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
          "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
          "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-         "mixdrop" -> mixDropExtractor.videoFromUrl(url, prefix = "$lang ")
          "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
          "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
          "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
          "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
          "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
-         else -> null
-     } ?: emptyList()
          else -> emptyList()
      }
-}
+ }
 
     private val conventions = listOf(
         "darkanimes" to listOf("darkanimes", "multiserver"),
