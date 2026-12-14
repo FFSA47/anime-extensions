@@ -146,9 +146,9 @@ override fun videoListParse(response: Response): List<Video> {
          "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
          else -> null
      } ?: emptyList()
-        else -> emptyList()
+         else -> emptyList()
      }
- }
+}
 
     private val conventions = listOf(
         "darkanimes" to listOf("darkanimes", "multiserver"),
