@@ -10,12 +10,11 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
-import eu.kanade.tachiyomi.network.POST
-import eu.kanade.tachiyomi.network.awaitSuccess
 import keiyoushi.annotation.Source
 import keiyoushi.network.rateLimit
 import keiyoushi.source.AniSource
 import keiyoushi.source.model.SAnimeUpdate
+import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.get
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
@@ -40,7 +39,6 @@ abstract class NekoAnime :
     override val supportsLatest = true
 
     private val preferences: SharedPreferences by getPreferencesLazy()
-
     private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH)
 
     override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = rateLimit(3)
@@ -52,12 +50,9 @@ abstract class NekoAnime :
         .set("X-Requested-With", "XMLHttpRequest")
         .build()
 
-    // ============================== Popular ===============================
-
     override suspend fun getPopularAnime(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
-        val response = client.get(baseUrl, headers).awaitSuccess()
-        return response.use { popularParse(it) }
+        return client.get(baseUrl, headers).use { popularParse(it) }
     }
 
     private fun popularParse(response: Response): AnimesPage {
@@ -73,12 +68,9 @@ abstract class NekoAnime :
         return AnimesPage(animes, false)
     }
 
-    // =============================== Latest ===============================
-
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
-        val response = client.get(baseUrl, headers).awaitSuccess()
-        return response.use { latestParse(it) }
+        return client.get(baseUrl, headers).use { latestParse(it) }
     }
 
     private fun latestParse(response: Response): AnimesPage {
@@ -88,16 +80,13 @@ abstract class NekoAnime :
                 val href = element.selectFirst("a[href]")!!.absUrl("href")
                 val slug = href.toHttpUrl().pathSegments.firstOrNull().orEmpty()
                 setUrlWithoutDomain("/$slug/")
-                val serieName = element.selectFirst("h3.serie")?.text().orEmpty()
-                title = serieName
+                title = element.selectFirst("h3.serie")?.text().orEmpty()
                 thumbnail_url = element.selectFirst("img")?.absUrl("src")
             }
         }.filter { it.title.isNotBlank() && it.url.isNotBlank() }
             .distinctBy { it.url }
         return AnimesPage(episodes, false)
     }
-
-    // =============================== Search ===============================
 
     override suspend fun getSearchAnime(
         page: Int,
@@ -113,8 +102,7 @@ abstract class NekoAnime :
             else -> "$baseUrl/page/$page/"
         }
 
-        val response = client.get(url, headers).awaitSuccess()
-        return response.use { searchParse(it) }
+        return client.get(url, headers).use { searchParse(it) }
     }
 
     private fun searchParse(response: Response): AnimesPage {
@@ -135,8 +123,6 @@ abstract class NekoAnime :
 
     override fun getFilterList(): AnimeFilterList = Filters.FILTER_LIST
 
-    // =========================== Anime Details ============================
-
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,
         episodes: List<SEpisode>,
@@ -145,7 +131,7 @@ abstract class NekoAnime :
     ): SAnimeUpdate {
         if (!fetchDetails && !fetchEpisodes) return SAnimeUpdate(anime = anime, episodes = episodes)
 
-        val response = client.get("$baseUrl${anime.url}", headers).awaitSuccess()
+        val response = client.get("$baseUrl${anime.url}", headers)
         val document = response.use { it.asJsoup() }
 
         val newEpisodes = if (fetchEpisodes) parseEpisodes(document, anime.url) else episodes
@@ -196,11 +182,9 @@ abstract class NekoAnime :
         }.sortedByDescending { it.episode_number }
     }
 
-    // ============================ Hosters =============================
-
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val episodeUrl = "$baseUrl${episode.url}"
-        val document = client.get(episodeUrl, headers).awaitSuccess().use { it.asJsoup() }
+        val document = client.get(episodeUrl, headers).use { it.asJsoup() }
 
         val nekocode = document.selectFirst("meta[property=nekocode]")
             ?.attr("content")
@@ -243,8 +227,6 @@ abstract class NekoAnime :
         return sortedByDescending { it.hosterName == preferred }
     }
 
-    // ============================ Videos ==============================
-
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         val parts = hoster.internalData.split("|")
         if (parts.size < 3) return emptyList()
@@ -286,14 +268,14 @@ abstract class NekoAnime :
 
         val qualityLabel = "${hoster.hosterName} - ${if (videoData.hls) "HLS" else "MP4"}"
 
-        val video = Video(
-            videoUrl = "",
-            videoTitle = qualityLabel,
-            internalData = videoUrl,
-            initialized = false,
+        return listOf(
+            Video(
+                videoUrl = "",
+                videoTitle = qualityLabel,
+                internalData = videoUrl,
+                initialized = false,
+            )
         )
-
-        return listOf(video)
     }
 
     override fun List<Video>.sortVideos(): List<Video> {
@@ -310,9 +292,6 @@ abstract class NekoAnime :
         val url = video.internalData
         if (url.isBlank()) return video
 
-        val isHls = url.contains(".m3u8", ignoreCase = true) ||
-            video.videoTitle.contains("HLS", ignoreCase = true)
-
         val videoHeaders = headers.newBuilder()
             .set("Referer", "$baseUrl/")
             .set("Origin", baseUrl)
@@ -324,8 +303,6 @@ abstract class NekoAnime :
             headers = videoHeaders,
         )
     }
-
-    // ============================ Settings ============================
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         ListPreference(screen.context).apply {
@@ -346,8 +323,6 @@ abstract class NekoAnime :
             summary = "%s"
         }.also(screen::addPreference)
     }
-
-    // ============================ Utilities ============================
 
     private fun parseStatus(status: String?): Int {
         val s = status?.lowercase().orEmpty()
@@ -373,7 +348,7 @@ abstract class NekoAnime :
         return runCatching { "[$content]".parseAs<JsonArray>() }.getOrNull()
     }
 
-    private fun Response.asJsoup(): Document = use { it.body.string() }.let { org.jsoup.Jsoup.parse(it) }
+    private fun Response.asJsoup(): Document = use { org.jsoup.Jsoup.parse(it.body.string()) }
 
     companion object {
         private const val PREF_SERVER_KEY = "preferred_server"
