@@ -138,8 +138,8 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
     }?.first
 
     return when (matched) {
-        "multiserver" -> extractFromMulti(url)
-        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:")
+        "darkanimes" -> extractFromMulti(url)
+        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
         "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
         "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
         "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
