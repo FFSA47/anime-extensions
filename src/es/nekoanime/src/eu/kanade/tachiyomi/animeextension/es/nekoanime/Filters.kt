@@ -1,4 +1,4 @@
-@file:Suppress("ktlint:standard:filename")
+@file:Suppress("Filename")
 
 package eu.kanade.tachiyomi.animeextension.es.nekoanime
 
