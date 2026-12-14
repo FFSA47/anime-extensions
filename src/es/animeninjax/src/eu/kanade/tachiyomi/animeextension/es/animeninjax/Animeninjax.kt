@@ -336,7 +336,7 @@ abstract class Animeninjax : DooPlay() {
         private val SERVER_CONVENTIONS = listOf(
             "filemoon" to listOf(
                 "filemoon", "moonplayer", "moviesm4u", "files.im",
-                "savefiles", "byse" "Byseraguci",
+                "savefiles", "byse", "Byseraguci",
             ),
             "doodstream" to listOf(
                 "doodstream", "dood.", "ds2play", "doods.", "ds2video",
