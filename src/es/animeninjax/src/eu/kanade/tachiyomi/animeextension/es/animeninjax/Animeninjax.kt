@@ -137,27 +137,21 @@ override fun videoListParse(response: Response): List<Video> {
             names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() } 
         }?.first
 
-        return when (matched) {
-            "saidochesto", "darkanimes", "multiserver" -> extractFromMulti(url)
-            "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
-            "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
-            "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-            // videoFromUrl devuelve Video?, listOfNotNull lo convierte a List<Video>
-            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
-            "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
-            "wolfstream" -> {
-                val jsData = client.newCall(GET(url, headers)).awaitSuccess()
-                    .useAsJsoup()
-                    .selectFirst("script:containsData(sources)")
-                    ?.data()
-                if (jsData != null) {
-                    val videoUrl = jsData.substringAfter("{file:\"").substringBefore("\"")
-                    listOf(Video(videoUrl = videoUrl, videoTitle = "$lang WolfStream", headers = headers))
-                } else {
-                    emptyList()
-                }
-            }
-            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
+// En extractVideos(), reemplazar el bloque return when(matched) { ... } por:
+    return when (matched) {
+        "darkanimes" -> extractFromMulti(url)
+        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
+        "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
+        "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
+        "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
+        "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
+        "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
+        "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
+        "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
+        "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
+        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
+        else -> universalExtractor.videosFromUrl(url, headers)
+    }.distinctBy { it.videoUrl }            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
             "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
             "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
             "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
