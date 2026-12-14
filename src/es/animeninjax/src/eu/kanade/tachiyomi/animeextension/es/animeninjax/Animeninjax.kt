@@ -132,22 +132,41 @@ override fun videoListParse(response: Response): List<Video> {
         extractVideos(url, name)
     }.distinctBy { it.videoUrl }
 }
- private suspend fun extractVideos(url: String, lang: String): List<Video> {
-     val matched = conventions.firstOrNull { (_, names) -> names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() } }?.first
-     return when (matched) {
-         "darkanimes" -> extractFromMulti(url)
-         "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
-         "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
-         "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-         "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
-         "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
-         "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
-         "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
-         "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
-         else -> emptyList()
-     }
- }
+     private suspend fun extractVideos(url: String, lang: String): List<Video> {
+        val matched = conventions.firstOrNull { (_, names) -> 
+            names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() } 
+        }?.first
 
+        return when (matched) {
+            "saidochesto", "darkanimes", "multiserver" -> extractFromMulti(url)
+            "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
+            "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
+            "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
+            // videoFromUrl devuelve Video?, listOfNotNull lo convierte a List<Video>
+            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
+            "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
+            "wolfstream" -> {
+                val jsData = client.newCall(GET(url, headers)).awaitSuccess()
+                    .useAsJsoup()
+                    .selectFirst("script:containsData(sources)")
+                    ?.data()
+                if (jsData != null) {
+                    val videoUrl = jsData.substringAfter("{file:\"").substringBefore("\"")
+                    listOf(Video(videoUrl = videoUrl, videoTitle = "$lang WolfStream", headers = headers))
+                } else {
+                    emptyList()
+                }
+            }
+            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
+            "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
+            "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
+            "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
+            "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
+            // UniversalExtractor como fallback, o emptyList() si no lo tienes declarado
+            else -> universalExtractor.videosFromUrl(url, headers)
+        }
+    }
+     
     private val conventions = listOf(
         "darkanimes" to listOf("darkanimes", "multiserver"),
         "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im", "byse"),
