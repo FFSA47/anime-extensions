@@ -317,7 +317,7 @@ override fun videoListParse(response: Response): List<Video> {
             "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
             "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
         )
-    }
+}
 
     // ============================== Extractors ============================
 
