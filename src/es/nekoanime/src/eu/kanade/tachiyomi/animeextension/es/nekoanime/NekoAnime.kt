@@ -8,7 +8,7 @@ import eu.kanade.tachiyomi.animesource.model.SAnimeUpdate
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.model.firstInstanceOrNull
-import eu.kanade.tachiyomi.annotations.Source
+import keiyoushi.annotation.Source
 import eu.kanade.tachiyomi.network.asJsoup
 import eu.kanade.tachiyomi.network.parseAs
 import keiyoushi.source.AniSource
