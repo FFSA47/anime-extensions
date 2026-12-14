@@ -139,7 +139,7 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
 
     return when (matched) {
         "multiserver" -> extractFromMulti(url)
-        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
+        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:")
         "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
         "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
         "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
@@ -148,7 +148,7 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
         "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
         "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
         "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
-        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:", headers)
+        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
         else -> emptyList()
     }
 }
