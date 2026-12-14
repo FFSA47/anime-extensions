@@ -304,8 +304,8 @@ override fun videoListParse(response: Response): List<Video> {
 
     override val prefQualityValues = arrayOf("480p", "720p", "1080p")
     override val prefQualityEntries = prefQualityValues
-
-    companion object {
+    
+        companion object {
         private const val PREF_LANG_KEY = "preferred_lang"
         private const val PREF_LANG_DEFAULT = ""
         private val PREF_LANG_ENTRIES = arrayOf("All", "Latino (LAT)", "Castellano (CAST)", "Subtitulado (JAP)")
@@ -313,13 +313,10 @@ override fun videoListParse(response: Response): List<Video> {
 
         private const val PREF_SERVER_KEY = "preferred_server"
         private const val PREF_SERVER_DEFAULT = "Voe"
-        private val SERVER_LIST = arrayOf(
-            "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
-            "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
-            }
-}
-
-    // ============================== Extractors ============================
+        private val SERVER_LIST = arrayOf("Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop", "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload")
+    }
+   
+         // ============================== Extractors ============================
 
     private val filemoonExtractor by lazy { FilemoonExtractor(client) }
     private val doodExtractor by lazy { DoodExtractor(client) }
