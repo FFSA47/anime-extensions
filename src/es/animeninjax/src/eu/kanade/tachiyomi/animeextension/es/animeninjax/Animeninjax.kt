@@ -14,18 +14,22 @@ import aniyomi.lib.uqloadextractor.UqloadExtractor
 import aniyomi.lib.universalextractor.UniversalExtractor
 import aniyomi.lib.vidhideextractor.VidHideExtractor
 import aniyomi.lib.voeextractor.VoeExtractor
+import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.multisrc.dooplay.DooPlay
+import eu.kanade.tachiyomi.multisrc.dooplay.FilterItems
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.POST
+import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
+import keiyoushi.utils.bodyString
 import keiyoushi.utils.parallelCatchingFlatMapBlocking
-import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
 import okhttp3.Response
-import org.json.JSONObject
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 @Source
@@ -40,7 +44,7 @@ abstract class Animeninjax : DooPlay() {
 
     override fun popularAnimeSelector() = "div#archive-content article.item"
 
-    override fun popularAnimeFromElement(element: Element) = SAnime.create().apply {
+    override fun popularAnimeFromElement(element: Element): SAnime = SAnime.create().apply {
         val link = element.selectFirst("div.poster a") ?: element.selectFirst("a")!!
         setUrlWithoutDomain(link.absUrl("href"))
         title = element.selectFirst("div.poster img")?.attr("alt")
@@ -62,9 +66,9 @@ abstract class Animeninjax : DooPlay() {
 
     override fun latestUpdatesSelector() = "div#archive-content article.item"
 
-    override fun latestUpdatesFromElement(element: Element) = SAnime.create().apply {
+    override fun latestUpdatesFromElement(element: Element): SAnime = SAnime.create().apply {
         val episodeUrl = element.selectFirst("div.poster a")!!.absUrl("href")
-        val episodeSlug = episodeUrl.toHttpUrlOrNull()?.pathSegments?.lastOrNull().orEmpty()
+        val episodeSlug = episodeUrl.substringAfterLast("/").removeSuffix("/")
         val animeSlug = episodeSlug
             .replace(Regex("""-episodio-\d+$"""), "")
             .replace(Regex("""-s\d+$"""), "")
@@ -87,14 +91,9 @@ abstract class Animeninjax : DooPlay() {
 
     // =============================== Search ===============================
 
-    override fun searchAnimeRequest(page: Int, query: String, filters: eu.kanade.tachiyomi.animesource.model.AnimeFilterList): okhttp3.Request {
+    override fun searchAnimeRequest(page: Int, query: String, filters: AnimeFilterList): Request {
         if (query.isNotBlank()) {
-            val url = buildString {
-                append(baseUrl)
-                if (page > 1) append("/page/$page")
-                append("/?s=$query")
-            }
-            return GET(url, headers)
+            return GET("$baseUrl/page/$page/?s=$query", headers)
         }
         return super.searchAnimeRequest(page, query, filters)
     }
@@ -103,41 +102,87 @@ abstract class Animeninjax : DooPlay() {
 
     override val episodeMovieText = "Película"
     override val episodeSeasonPrefix = "Temporada"
-    override val episodeNumberRegex by lazy { Regex("""(\d+)$""") }
+    override val episodeNumberRegex by lazy { Regex("""(\d+(?:\.\d+)?)$""") }
 
-    // ============================ Anime Details ===========================
-
-    override fun org.jsoup.nodes.Document.getDescription(): String =
-        select("$additionalInfoSelector div.wp-content p")
-            .eachText()
-            .joinToString("\n")
-
-    override val additionalInfoItems = listOf("Título original", "Temporadas", "Episodios")
+    override fun episodeListParse(response: Response): List<SEpisode> {
+        val doc = getRealAnimeDoc(response.asJsoup())
+        val seasonList = doc.select(seasonListSelector)
+        return if (seasonList.isEmpty()) {
+            listOf(
+                SEpisode.create().apply {
+                    setUrlWithoutDomain(doc.location())
+                    episode_number = 1F
+                    name = episodeMovieText
+                },
+            )
+        } else {
+            seasonList.reversed().flatMap { seasonElement ->
+                getSeasonEpisodes(seasonElement).reversed()
+            }
+        }
+    }
 
     // ============================ Video Links =============================
 
     override fun videoListParse(response: Response): List<Video> {
         val document = response.asJsoup()
+        val players = document.select("ul#playeroptionsul li")
+        return players.parallelCatchingFlatMapBlocking { player ->
+            val name = player.selectFirst("span.title")!!.text()
+            val url = getPlayerUrl(player)
+            extractVideos(url, name)
+        }
+    }
 
-        val playerOption = document.selectFirst("li.dooplay_player_option")
+    private suspend fun extractVideos(url: String, lang: String): List<Video> {
+        val matched = conventions.firstOrNull { (_, names) ->
+            names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() }
+        }?.first
+
+        return when (matched) {
+            "multiserver" -> extractFromMulti(url)
+            "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
+            "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
+            "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
+            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
+            "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
+            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
+            "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
+            "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
+            "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
+            "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
+            else -> emptyList()
+        }
+    }
+
+    private val conventions = listOf(
+        "multiserver" to listOf("darkanimes", "multiserver", "saidochesto"),
+        "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im"),
+        "doodstream" to listOf("doodstream", "dood.", "ds2play", "doods.", "ds2video", "dooood", "d000d", "d0000d"),
+        "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
+        "mixdrop" to listOf("mixdrop"),
+        "uqload" to listOf("uqload"),
+        "mp4upload" to listOf("mp4upload"),
+        "vidhide" to listOf("ahvsh", "streamhide", "guccihide", "streamvid", "vidhide", "kinoger", "smoothpre", "dhtpre", "peytonepre", "earnvids", "ryderjet"),
+        "streamwish" to listOf("wishembed", "streamwish", "strwish", "wish", "Kswplayer", "Swhoi", "Multimovies", "Uqloads", "neko-stream", "swdyu", "iplayerhls", "streamgg"),
+        "voe" to listOf("voe", "tubelessceliolymph", "simpulumlamerop", "urochsunloath", "nathanfromsubject", "metagnathtuggers", "donaldlineelse"),
+        "mega" to listOf("mega.nz", "mega.co.nz"),
+    )
+
+    // --- Multiserver (darkanimes) ---
+
+    private suspend fun extractFromMulti(url: String): List<Video> {
+        val document = client.newCall(GET(url, headers)).awaitSuccess().asJsoup()
+
+        val mspDataScript = document.selectFirst("script#msp-data")?.data()
             ?: return emptyList()
 
-        val postId = playerOption.attr("data-post")
-        val nume = playerOption.attr("data-nume")
-        val type = playerOption.attr("data-type")
-
-        val embedUrl = fetchEmbedUrl(postId, nume, type) ?: return emptyList()
-        val iframeDoc = client.newCall(GET(embedUrl, headers)).execute().use { it.asJsoup() }
-
-        val mspDataScript = iframeDoc.selectFirst("script#msp-data")?.data()
-            ?: return emptyList()
-
-        val mspJson = JSONObject(mspDataScript)
+        val mspJson = org.json.JSONObject(mspDataScript)
         val pk = mspJson.optString("pk", "")
         if (pk.isBlank()) return emptyList()
 
-        val preferredLang = preferences.getString(PREF_LANG_KEY, PREF_LANG_DEFAULT)!!
-        val servers = mutableListOf<Triple<String, String, String>>()
+        val prefLang = preferences.getString(PREF_LANG_KEY, PREF_LANG_DEFAULT)!!
+        val videos = mutableListOf<Video>()
 
         val langs = mspJson.optJSONArray("langs") ?: return emptyList()
 
@@ -145,7 +190,7 @@ abstract class Animeninjax : DooPlay() {
             val lang = langs.getJSONObject(i)
             val langCode = lang.optString("code", "")
 
-            if (preferredLang != "all" && langCode != preferredLang) continue
+            if (prefLang.isNotBlank() && langCode != prefLang) continue
 
             val items = lang.optJSONArray("items") ?: continue
 
@@ -165,71 +210,11 @@ abstract class Animeninjax : DooPlay() {
                     else -> langCode
                 }
 
-                servers.add(Triple(realUrl, serverName, langLabel))
+                videos.addAll(extractVideos(realUrl, "$serverName ($langLabel)"))
             }
         }
 
-        return servers.parallelCatchingFlatMapBlocking { (url, serverName, langLabel) ->
-            extractVideos(url, serverName, langLabel)
-        }.distinctBy { it.videoUrl }
-    }
-
-    // ============================== Extractors ============================
-
-    private val filemoonExtractor by lazy { FilemoonExtractor(client) }
-    private val doodExtractor by lazy { DoodExtractor(client) }
-    private val voeExtractor by lazy { VoeExtractor(client, headers) }
-    private val streamTapeExtractor by lazy { StreamTapeExtractor(client) }
-    private val mixDropExtractor by lazy { MixDropExtractor(client) }
-    private val uqloadExtractor by lazy { UqloadExtractor(client) }
-    private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
-    private val vidHideExtractor by lazy { VidHideExtractor(client, headers) }
-    private val streamWishExtractor by lazy { StreamWishExtractor(client, headers) }
-    private val megaExtractor by lazy { MegaExtractor(client, headers) }
-    private val universalExtractor by lazy { UniversalExtractor(client) }
-
-    private fun extractVideos(url: String, serverName: String, langLabel: String): List<Video> {
-        val prefix = "$serverName ($langLabel) - "
-        val family = serverFamily(serverName, url)
-        return when (family) {
-            "filemoon" -> filemoonExtractor.videosFromUrl(url, prefix, headers)
-            "doodstream" -> doodExtractor.videosFromUrl(url, prefix, false)
-            "voe" -> voeExtractor.videosFromUrl(url, prefix)
-            "streamtape" -> streamTapeExtractor.videosFromUrl(url, prefix)
-            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = prefix))
-            "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = prefix)
-            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = prefix)
-            "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$prefix$it" }
-            "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$prefix$it" })
-            "mega" -> megaExtractor.videosFromUrl(url, prefix)
-            else -> universalExtractor.videosFromUrl(url, headers)
-        }
-    }
-
-    private fun serverFamily(serverName: String, url: String): String? {
-        val name = serverName.lowercase()
-        val host = runCatching { url.toHttpUrl().host.lowercase().removePrefix("www.") }.getOrDefault("")
-        return SERVER_CONVENTIONS.firstOrNull { (_, tokens) ->
-            tokens.any { it in name || it in host }
-        }?.first
-    }
-
-    private fun fetchEmbedUrl(postId: String, nume: String, type: String): String? {
-        val formBody = FormBody.Builder()
-            .add("action", "doo_player_ajax")
-            .add("post", postId)
-            .add("nume", nume)
-            .add("type", type)
-            .build()
-
-        return runCatching {
-            client.newCall(POST("$baseUrl/wp-admin/admin-ajax.php", headers, formBody))
-                .execute()
-                .use { resp ->
-                    val json = JSONObject(resp.body.string())
-                    json.optString("embed_url", "").takeIf { it.isNotEmpty() }
-                }
-        }.getOrNull()
+        return videos.distinctBy { it.videoUrl }
     }
 
     private fun decodeUrl(encoded: String, pk: String): String {
@@ -244,29 +229,38 @@ abstract class Animeninjax : DooPlay() {
         }.getOrDefault("")
     }
 
-    override fun videoListSelector(): String = throw UnsupportedOperationException()
-    override fun videoFromElement(element: Element): Video = throw UnsupportedOperationException()
-
-    // ============================== Sorting ===============================
-
-    override fun List<Video>.sortVideos(): List<Video> {
-        val quality = preferences.getString(prefQualityKey, prefQualityDefault)!!
-        val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
-        return sortedWith(
-            compareBy<Video>(
-                { it.videoTitle.lowercase().contains(server.lowercase()) },
-                { it.videoTitle.contains(quality) },
-                { RESOLUTION_REGEX.find(it.videoTitle)?.groupValues?.get(1)?.toIntOrNull() ?: 0 },
-            ),
-        ).reversed()
+    private suspend fun getPlayerUrl(player: Element): String {
+        val type = player.attr("data-type")
+        val id = player.attr("data-post")
+        val num = player.attr("data-nume")
+        return client.newCall(GET("$baseUrl/wp-json/dooplayer/v1/post/$id?type=$type&source=$num", headers))
+            .awaitSuccess()
+            .bodyString()
+            .substringAfter("\"embed_url\":\"")
+            .substringBefore("\",")
+            .replace("\\", "")
     }
+
+    // =========================== Anime Details ============================
+
+    override fun Document.getDescription(): String = select("$additionalInfoSelector div.wp-content p")
+        .eachText()
+        .joinToString("\n")
+
+    override val additionalInfoItems = listOf("Título original", "Temporadas", "Episodios")
+
+    override fun Element.getImageUrl(): String? = listOf(
+        attr("abs:data-src"),
+        attr("abs:data-lazy-src"),
+        attr("abs:srcset").substringBefore(" "),
+        attr("abs:src"),
+    ).firstOrNull { it.isNotEmpty() && !it.startsWith("data:") }
 
     // ============================== Filters ===============================
 
-    override fun genresListRequest() = GET("$baseUrl/anime/", headers)
     override fun genresListSelector() = "nav.genres ul.genres li a"
 
-    override fun genresListParse(document: org.jsoup.nodes.Document): FilterItems {
+    override fun genresListParse(document: Document): FilterItems {
         val items = document.select(genresListSelector()).map {
             val name = it.ownText().trim()
             val value = it.attr("href")
@@ -286,13 +280,10 @@ abstract class Animeninjax : DooPlay() {
         ListPreference(screen.context).apply {
             key = PREF_SERVER_KEY
             title = "Preferred server"
-            entries = SERVER_NAMES
-            entryValues = SERVER_NAMES
+            entries = SERVER_LIST
+            entryValues = SERVER_LIST
             setDefaultValue(PREF_SERVER_DEFAULT)
             summary = "%s"
-            setOnPreferenceChangeListener { _, newValue ->
-                preferences.edit().putString(key, newValue as String).commit()
-            }
         }.also(screen::addPreference)
 
         ListPreference(screen.context).apply {
@@ -302,9 +293,6 @@ abstract class Animeninjax : DooPlay() {
             entryValues = PREF_LANG_VALUES
             setDefaultValue(PREF_LANG_DEFAULT)
             summary = "%s"
-            setOnPreferenceChangeListener { _, newValue ->
-                preferences.edit().putString(key, newValue as String).commit()
-            }
         }.also(screen::addPreference)
     }
 
@@ -312,54 +300,46 @@ abstract class Animeninjax : DooPlay() {
 
     override fun String.toDate() = 0L
 
-    override val prefQualityValues = arrayOf("360p", "480p", "720p", "1080p")
+    override fun List<Video>.sortVideos(): List<Video> {
+        val quality = preferences.getString(prefQualityKey, prefQualityDefault)!!
+        val lang = preferences.getString(PREF_LANG_KEY, PREF_LANG_DEFAULT)!!
+        val server = preferences.getString(PREF_SERVER_KEY, PREF_SERVER_DEFAULT)!!
+        return sortedWith(
+            compareBy(
+                { it.videoTitle.contains(lang) },
+                { it.videoTitle.contains(server, true) },
+                { it.videoTitle.contains(quality) },
+            ),
+        ).reversed()
+    }
+
+    override val prefQualityValues = arrayOf("480p", "720p", "1080p")
     override val prefQualityEntries = prefQualityValues
 
+    // ============================== Extractors ============================
+
+    private val filemoonExtractor by lazy { FilemoonExtractor(client) }
+    private val doodExtractor by lazy { DoodExtractor(client) }
+    private val streamTapeExtractor by lazy { StreamTapeExtractor(client) }
+    private val mixDropExtractor by lazy { MixDropExtractor(client) }
+    private val uqloadExtractor by lazy { UqloadExtractor(client) }
+    private val vidHideExtractor by lazy { VidHideExtractor(client, headers) }
+    private val streamWishExtractor by lazy { StreamWishExtractor(client, headers) }
+    private val mp4uploadExtractor by lazy { Mp4uploadExtractor(client) }
+    private val voeExtractor by lazy { VoeExtractor(client, headers) }
+    private val megaExtractor by lazy { MegaExtractor(client, headers) }
+
     companion object {
+        private const val PREF_LANG_KEY = "preferred_lang"
+        private const val PREF_LANG_DEFAULT = ""
+        private val PREF_LANG_ENTRIES = arrayOf("Todos", "Latino (LAT)", "Castellano (CAST)", "Subtitulado (JAP)")
+        private val PREF_LANG_VALUES = arrayOf("", "LAT", "ES", "SUB")
+
         private const val PREF_SERVER_KEY = "preferred_server"
         private const val PREF_SERVER_DEFAULT = "Voe"
-        private val SERVER_NAMES = arrayOf(
+        private val SERVER_LIST = arrayOf(
             "Voe", "FileMoon", "DoodStream", "Mp4Upload", "MixDrop",
-            "Mega", "SaveFiles", "StreamTape", "Uqload", "VidHide", "StreamWish",
-        )
-
-        private const val PREF_LANG_KEY = "preferred_language"
-        private const val PREF_LANG_DEFAULT = "all"
-        private val PREF_LANG_ENTRIES = arrayOf("Todos", "Audio Latino (LAT)", "Castellano (CAST)", "Subtitulado (JAP)")
-        private val PREF_LANG_VALUES = arrayOf("all", "LAT", "ES", "SUB")
-
-        private val RESOLUTION_REGEX = Regex("""(\d{3,4})p""")
-
-        // Mapeo de nombres de servidor y dominios a familias de extractores.
-        // Basado en las convenciones de AnimeOnlineNinja + dominios conocidos
-        // del multiserver-pro de darkanimes.
-        private val SERVER_CONVENTIONS = listOf(
-            "filemoon" to listOf(
-                "filemoon", "moonplayer", "moviesm4u", "files.im",
-                "savefiles", "byse", "Byseraguci",
-            ),
-            "doodstream" to listOf(
-                "doodstream", "dood.", "ds2play", "doods.", "ds2video",
-                "dooood", "d000d", "d0000d",
-            ),
-            "voe" to listOf(
-                "voe", "voesx", "tubelessceliolymph", "simpulumlamerop",
-                "urochsunloath", "nathanfromsubject", "metagnathtuggers",
-                "donaldlineelse", "Juliaeachsomeone",
-            ),
-            "streamtape" to listOf("streamtape", "stp", "stape", "shavetape"),
-            "mixdrop" to listOf("mixdrop"),
-            "uqload" to listOf("uqload"),
-            "mp4upload" to listOf("mp4upload"),
-            "vidhide" to listOf(
-                "ahvsh", "streamhide", "guccihide", "streamvid", "vidhide",
-                "kinoger", "smoothpre", "dhtpre", "peytonepre", "earnvids", "ryderjet",
-            ),
-            "streamwish" to listOf(
-                "wishembed", "streamwish", "strwish", "wish", "kswplayer",
-                "swhoi", "multimovies", "neko-stream", "swdyu", "iplayerhls", "streamgg",
-            ),
-            "mega" to listOf("mega.nz", "mega.co.nz", "mega"),
+            "Mega", "StreamTape", "VidHide", "StreamWish", "Uqload",
         )
     }
 }
