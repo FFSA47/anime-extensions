@@ -1,13 +1,10 @@
 package eu.kanade.tachiyomi.animeextension.es.nekoanime
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 
 object Filters {
 
-    @RequiresApi(Build.VERSION_CODES.O)
     val FILTER_LIST get() = AnimeFilterList(
         GenreFilter(),
         StatusFilter(),
