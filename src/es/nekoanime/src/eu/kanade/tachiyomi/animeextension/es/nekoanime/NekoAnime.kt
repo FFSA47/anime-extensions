@@ -10,7 +10,7 @@ import keiyoushi.annotation.Source
 import keiyoushi.network.rateLimit
 import keiyoushi.source.AniSource
 import keiyoushi.source.model.SAnimeUpdate
-import keiyoushi.utils.asJsoup
+import org.jsoup.Jsoup
 import keiyoushi.utils.parseAs
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -22,6 +22,7 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Headers
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -249,10 +250,12 @@ abstract class NekoAnime : AniSource() {
     }
 
     // ============================== Helpers ================================
-    private suspend fun fetchDocument(url: String): Document {
-        val request = Request.Builder().url(url).headers(htmlHeaders(url)).build()
-        return client.newCall(request).execute().use { it.asJsoup() }
+private suspend fun fetchDocument(url: String): Document {
+    val request = Request.Builder().url(url).headers(htmlHeaders(url)).build()
+    return client.newCall(request).execute().use { response ->
+        Jsoup.parse(response.body?.string().orEmpty(), url)
     }
+}
 
     private fun postMultipart(url: String, fields: Map<String, String>): String {
         val body = MultipartBody.Builder()
