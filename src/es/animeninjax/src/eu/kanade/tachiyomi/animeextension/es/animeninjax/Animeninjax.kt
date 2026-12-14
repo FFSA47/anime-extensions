@@ -131,28 +131,27 @@ abstract class Animeninjax : DooPlay() {
             extractVideos(url, name)
         }
     }
+// Reemplazar el método extractVideos completo por:
+private suspend fun extractVideos(url: String, lang: String): List<Video> {
+    val matched = conventions.firstOrNull { (_, names) ->
+        names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() }
+    }?.first
 
-    private suspend fun extractVideos(url: String, lang: String): List<Video> {
-        val matched = conventions.firstOrNull { (_, names) ->
-            names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() }
-        }?.first
-
-        return when (matched) {
-            "multiserver" -> extractFromMulti(url)
-            "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
-            "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
-            "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
-            "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
-            "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
-            "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
-            "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
-            "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
-            "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
-            "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
-            else -> emptyList()
-        }
+    return when (matched) {
+        "multiserver" -> extractFromMulti(url)
+        "filemoon" -> filemoonExtractor.videosFromUrl(url, "$lang Filemoon:", headers)
+        "doodstream" -> doodExtractor.videosFromUrl(url, "$lang DoodStream", false)
+        "streamtape" -> streamTapeExtractor.videosFromUrl(url, "$lang StreamTape")
+        "mixdrop" -> listOfNotNull(mixDropExtractor.videoFromUrl(url, prefix = "$lang "))
+        "uqload" -> uqloadExtractor.videosFromUrl(url, prefix = lang)
+        "mp4upload" -> mp4uploadExtractor.videosFromUrl(url, headers, prefix = "$lang ")
+        "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
+        "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
+        "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
+        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
+        else -> emptyList()
     }
-
+}
     private val conventions = listOf(
         "multiserver" to listOf("darkanimes", "multiserver"),
         "filemoon" to listOf("filemoon", "moonplayer", "moviesm4u", "files.im", "byse"),
