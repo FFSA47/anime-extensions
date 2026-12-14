@@ -1,3 +1,4 @@
+@file:Suppress("ktlint:standard:filename")
 package eu.kanade.tachiyomi.animeextension.es.nekoanime
 
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
