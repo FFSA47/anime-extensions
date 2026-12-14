@@ -121,16 +121,15 @@ abstract class Animeninjax : DooPlay() {
 
     // ============================ Video Links =============================
 
-    override fun videoListParse(response: Response): List<Video> {
-        val document = response.asJsoup()
-        val players = document.select("ul#playeroptionsul li")
-        return players.parallelCatchingFlatMapBlocking { player ->
-            val name = player.selectFirst("span.title")!!.text()
-            val url = getPlayerUrl(player)
-            extractVideos(url, name)
-        }
+override fun videoListParse(response: Response): List<Video> {
+    val document = response.asJsoup()
+    val players = document.select("ul#playeroptionsul li")
+    return players.parallelCatchingFlatMapBlocking { player ->
+        val name = player.selectFirst("span.title")!!.text()
+        val url = getPlayerUrl(player)
+        extractVideos(url, name)
     }
-
+}
     private suspend fun extractVideos(url: String, lang: String): List<Video> {
         val matched = conventions.firstOrNull { (_, names) ->
             names.any { it.lowercase() in url.lowercase() || it.lowercase() in lang.lowercase() }
