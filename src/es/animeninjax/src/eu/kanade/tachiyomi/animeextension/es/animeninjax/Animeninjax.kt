@@ -148,7 +148,7 @@ private suspend fun extractVideos(url: String, lang: String): List<Video> {
         "vidhide" -> vidHideExtractor.videosFromUrl(url) { "$lang - VidHide:$it" }
         "streamwish" -> streamWishExtractor.videosFromUrl(url, videoNameGen = { "$lang StreamWish:$it" })
         "voe" -> voeExtractor.videosFromUrl(url, "$lang Voe:")
-        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:")
+        "mega" -> megaExtractor.videosFromUrl(url, "$lang Mega:", headers)
         else -> emptyList()
     }
 }
