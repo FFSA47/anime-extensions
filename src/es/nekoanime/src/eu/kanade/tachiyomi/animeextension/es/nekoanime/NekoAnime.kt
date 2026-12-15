@@ -21,6 +21,7 @@ import keiyoushi.utils.toJsonString
 import kotlinx.serialization.json.JsonArray
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -49,7 +50,7 @@ abstract class NekoAnime : AniSource() {
 
     // ============================== Popular ==============================
     override suspend fun getPopularAnime(page: Int): AnimesPage =
-        fetchDocument(genreUrl("accion", page)).toResultsPage()
+        fetchDocument(genreUrl("accion", page)).toResultsPage(page)
 
     // =============================== Latest ==============================
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
@@ -69,11 +70,11 @@ abstract class NekoAnime : AniSource() {
                 append(baseUrl).append("/search/").append(q).append("/")
                 if (page > 1) append("$page/")
             }
-            return fetchDocument(url).toResultsPage()
+            return fetchDocument(url).toResultsPage(page)
         }
         val genreSlug = filters.firstInstanceOrNull<GenreFilter>()?.toSlug()
             ?: return getPopularAnime(page)
-        return fetchDocument(genreUrl(genreSlug, page)).toResultsPage()
+        return fetchDocument(genreUrl(genreSlug, page)).toResultsPage(page)
     }
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(GenreFilter())
@@ -244,26 +245,31 @@ abstract class NekoAnime : AniSource() {
         return AnimesPage(animes, false)
     }
 
-    private fun Document.toResultsPage(): AnimesPage {
-        val animes = select("div.search-page div.result-item article").map { article ->
-            SAnime.create().apply {
-                val link = article.selectFirst("div.image a[href]")
-                    ?: article.selectFirst("a[href]")!!
-                setUrlWithoutDomain(link.absUrl("href"))
-                title = article.selectFirst("div.title a")?.text()
-                    ?: article.selectFirst("div.title")?.text()
-                    ?: link.text()
-                thumbnail_url = article.selectFirst("div.image img[src]")?.absUrl("src")
-                status = when {
-                    article.selectFirst("span.st_finished") != null -> SAnime.COMPLETED
-                    article.selectFirst("span.st_ongoing") != null -> SAnime.ONGOING
-                    else -> SAnime.UNKNOWN
-                }
+private fun Document.toResultsPage(page: Int): AnimesPage {
+    val animes = select("div.search-page div.result-item article").map { article ->
+        SAnime.create().apply {
+            val link = article.selectFirst("div.image a[href]")
+                ?: article.selectFirst("a[href]")!!
+            setUrlWithoutDomain(link.absUrl("href"))
+            title = article.selectFirst("div.title a")?.text()
+                ?: article.selectFirst("div.title")?.text()
+                ?: link.text()
+            thumbnail_url = article.selectFirst("div.image img[src]")?.absUrl("src")
+            status = when {
+                article.selectFirst("span.st_finished") != null -> SAnime.COMPLETED
+                article.selectFirst("span.st_ongoing") != null -> SAnime.ONGOING
+                else -> SAnime.UNKNOWN
             }
         }
-        val hasNext = selectFirst("div.pagination a.arrow_pag") != null
-        return AnimesPage(animes, hasNext)
     }
+    // The site clamps out-of-range pages to the last one, so only continue
+    // when the pagination actually links to the next page number.
+    val hasNext = select("div.pagination a[href]").any { link ->
+        link.absUrl("href").toHttpUrlOrNull()
+            ?.pathSegments?.mapNotNull { it.toIntOrNull() }?.lastOrNull() == page + 1
+    }
+    return AnimesPage(animes, hasNext)
+}
 
     private fun parseStatus(value: String): Int {
         val s = value.lowercase()
