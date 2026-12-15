@@ -6,26 +6,24 @@ import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.tachiyomi.util.asJsoup
 import keiyoushi.annotation.Source
+import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.AniSource
 import keiyoushi.source.model.SAnimeUpdate
-import org.jsoup.Jsoup
+import keiyoushi.utils.firstInstanceOrNull
+import keiyoushi.utils.intOrNull
 import keiyoushi.utils.parseAs
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import keiyoushi.utils.stringOrNull
+import keiyoushi.utils.toJsonString
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import okhttp3.Cookie
-import okhttp3.CookieJar
 import okhttp3.Headers
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
-import okhttp3.Request
+import okhttp3.Response
 import org.jsoup.nodes.Document
 
 @Source
@@ -33,26 +31,25 @@ abstract class NekoAnime : AniSource() {
 
     override val supportsLatest = true
 
-    private val json = Json { ignoreUnknownKeys = true }
+    override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = rateLimit(5)
 
-    override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder =
-        rateLimit(5).cookieJar(MemoryCookieJar())
-
-    private fun htmlHeaders(referer: String = "$baseUrl/"): Headers = headers.newBuilder()
+    private fun htmlHeaders(referer: String): Headers = headers.newBuilder()
         .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
         .set("Referer", referer)
         .build()
 
+    private fun ajaxHeaders(referer: String): Headers = headers.newBuilder()
+        .set("X-Requested-With", "XMLHttpRequest")
+        .set("Referer", referer)
+        .set("Origin", baseUrl)
+        .set("Accept", "application/json, text/javascript, */*; q=0.01")
+        .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
+        .build()
+
     // ============================== Popular ==============================
-    override suspend fun getPopularAnime(page: Int): AnimesPage {
-        val url = if (page == 1) {
-            "$baseUrl/genre/accion/"
-        } else {
-            "$baseUrl/genre/accion/$page/"
-        }
-        return fetchDocument(url).toResultsPage()
-    }
+    override suspend fun getPopularAnime(page: Int): AnimesPage =
+        fetchDocument(genreUrl("accion", page)).toResultsPage()
 
     // =============================== Latest ==============================
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
@@ -66,27 +63,17 @@ abstract class NekoAnime : AniSource() {
         query: String,
         filters: AnimeFilterList,
     ): AnimesPage {
-        val genreState = filters.filterIsInstance<GenreFilter>().firstOrNull()?.state ?: 0
-        val genreSlug = GenreFilter.slugOf(genreState)
-
-        return when {
-            query.isNotBlank() -> {
-                val q = query.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-                val url = buildString {
-                    append(baseUrl).append("/search/").append(q).append("/")
-                    if (page > 1) append("$page/")
-                }
-                fetchDocument(url).toResultsPage()
+        if (query.isNotBlank()) {
+            val q = query.lowercase().replace(SLUG_REGEX, "_").trim('_')
+            val url = buildString {
+                append(baseUrl).append("/search/").append(q).append("/")
+                if (page > 1) append("$page/")
             }
-            genreSlug != null -> {
-                val url = buildString {
-                    append(baseUrl).append("/genre/").append(genreSlug).append("/")
-                    if (page > 1) append("$page/")
-                }
-                fetchDocument(url).toResultsPage()
-            }
-            else -> getPopularAnime(page)
+            return fetchDocument(url).toResultsPage()
         }
+        val genreSlug = filters.firstInstanceOrNull<GenreFilter>()?.toSlug()
+            ?: return getPopularAnime(page)
+        return fetchDocument(genreUrl(genreSlug, page)).toResultsPage()
     }
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(GenreFilter())
@@ -102,9 +89,10 @@ abstract class NekoAnime : AniSource() {
             return SAnimeUpdate(anime = anime, episodes = episodes)
         }
         val document = fetchDocument("$baseUrl${anime.url}")
-        val newAnime = if (fetchDetails) parseDetails(document, anime) else anime
-        val newEpisodes = if (fetchEpisodes) parseEpisodes(document, anime.url) else episodes
-        return SAnimeUpdate(anime = newAnime, episodes = newEpisodes)
+        return SAnimeUpdate(
+            anime = if (fetchDetails) parseDetails(document, anime) else anime,
+            episodes = if (fetchEpisodes) parseEpisodes(document, anime.url) else episodes,
+        )
     }
 
     private fun parseDetails(document: Document, anime: SAnime): SAnime = SAnime.create().apply {
@@ -121,7 +109,7 @@ abstract class NekoAnime : AniSource() {
         genre = document.select("nav.cont-genres > a.lnk-genre")
             .joinToString { it.text() }
             .takeIf { it.isNotEmpty() } ?: anime.genre
-        status = parseStatus(document.selectFirst("p.ani-status > span.air_status")?.text() ?: "")
+        status = parseStatus(document.selectFirst("p.ani-status > span.air_status")?.text().orEmpty())
             .takeIf { it != SAnime.UNKNOWN } ?: anime.status
         initialized = true
     }
@@ -130,68 +118,48 @@ abstract class NekoAnime : AniSource() {
         val scriptText = document.select("script")
             .firstOrNull { it.data().contains("var li") }
             ?.data()
-            ?: throw Exception("No se encontró la lista de episodios")
+            ?: throw Exception("Episode list script not found")
         val arrayStr = EPISODES_REGEX.find(scriptText)?.groupValues?.get(1)
-            ?: throw Exception("Formato inesperado de la lista de episodios")
-        val array = arrayStr.parseAs<JsonArray>()
+            ?: throw Exception("Unexpected episode list format")
         val slug = animeUrl.trimEnd('/')
-
-        return array.mapNotNull { row ->
+        return arrayStr.parseAs<JsonArray>().mapNotNull { row ->
             val arr = row as? JsonArray ?: return@mapNotNull null
-            val num = arr.getOrNull(1)
-                ?.let { (it as? JsonPrimitive)?.contentOrNull }
-                ?.toIntOrNull()
-                ?: return@mapNotNull null
-            val hash = arr.getOrNull(2)
-                ?.let { (it as? JsonPrimitive)?.contentOrNull }
-                ?: return@mapNotNull null
+            val num = arr.getOrNull(1)?.intOrNull ?: return@mapNotNull null
+            val hash = arr.getOrNull(2)?.stringOrNull ?: return@mapNotNull null
             SEpisode.create().apply {
                 url = "$slug/$num/"
                 name = "Episodio $num"
                 episode_number = num.toFloat()
-                date_upload = 0L
                 preview_url = "$CDN_BASE$hash.webp"
             }
-        }.sortedBy { it.episode_number }
+        }.sortedByDescending { it.episode_number }
     }
 
     // ============================ Video Links =============================
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val episodeUrl = "$baseUrl${episode.url}"
-        val document = fetchDocument(episodeUrl)
-        val nekocode = document.selectFirst("meta[property=nekocode]")
+        val nekocode = fetchDocument(episodeUrl)
+            .selectFirst("meta[property=nekocode]")
             ?.attr("content")
             ?.takeIf { it.isNotEmpty() }
-            ?: throw Exception("No se encontró nekocode en la página del episodio")
-
+            ?: throw Exception("nekocode not found on the episode page")
         val fields = mapOf(
             "FirstGet" to "true",
             "InfoApi" to "true",
             "nekocode" to nekocode,
         )
-        val body = postMultipart(episodeUrl, fields)
-        val parsed = json.decodeFromString<FirstResponse>(body)
-        val serversArray = parsed.servers.parseAs<JsonArray>()
-
-        return serversArray.mapNotNull { entry ->
-            val row = entry as? JsonArray ?: return@mapNotNull null
-            val name = row.getOrNull(0)
-                ?.let { (it as? JsonPrimitive)?.contentOrNull }
-                ?: return@mapNotNull null
-            val quality = row.getOrNull(1)
-                ?.let { (it as? JsonPrimitive)?.contentOrNull }
-                ?: ""
-            val srvid = row.getOrNull(2)
-                ?.let { (it as? JsonPrimitive)?.contentOrNull }
-                ?: return@mapNotNull null
-            val internal = json.encodeToString(
-                HosterInternal(
-                    episodeUrl = episode.url,
-                    src = name,
-                    srvid = srvid,
-                    nekocode = parsed.randomApiKey,
-                ),
-            )
+        val parsed = postMultipart(episodeUrl, fields).parseAs<FirstResponse>()
+        return parsed.servers.parseAs<JsonArray>().mapNotNull { row ->
+            val arr = row as? JsonArray ?: return@mapNotNull null
+            val name = arr.getOrNull(0)?.stringOrNull ?: return@mapNotNull null
+            val quality = arr.getOrNull(1)?.stringOrNull.orEmpty()
+            val srvid = arr.getOrNull(2)?.stringOrNull ?: return@mapNotNull null
+            val internal = HosterInternal(
+                episodeUrl = episode.url,
+                src = name,
+                srvid = srvid,
+                nekocode = parsed.randomApiKey,
+            ).toJsonString()
             Hoster(
                 hosterUrl = episodeUrl,
                 hosterName = "$name $quality".trim(),
@@ -202,19 +170,15 @@ abstract class NekoAnime : AniSource() {
 
     override suspend fun fetchVideoList(hoster: Hoster): List<Video> {
         if (hoster.internalData.isBlank()) return emptyList()
-        val internal = json.decodeFromString<HosterInternal>(hoster.internalData)
+        val internal = hoster.internalData.parseAs<HosterInternal>()
         val episodeUrl = "$baseUrl${internal.episodeUrl}"
-
         val fields = mapOf(
             "srvid" to internal.srvid,
             "src" to internal.src,
             "nekocode" to internal.nekocode,
         )
-        val body = postMultipart(episodeUrl, fields)
-        val video = json.decodeFromString<VideoResponse>(body)
-
+        val video = postMultipart(episodeUrl, fields).parseAs<VideoResponse>()
         if (!video.local || video.server.isEmpty()) return emptyList()
-
         val streamUrl = buildString {
             append(video.server)
             append(video.slash)
@@ -227,7 +191,7 @@ abstract class NekoAnime : AniSource() {
             append(video.session)
             append(video.slash)
         }
-
+        // The player doesn't use OkHttp's cookie jar, so forward the session cookies as a header
         val cookies = client.cookieJar.loadForRequest(episodeUrl.toHttpUrl())
         val streamHeaders = headers.newBuilder()
             .set("Referer", "$baseUrl/")
@@ -239,7 +203,6 @@ abstract class NekoAnime : AniSource() {
                 }
             }
             .build()
-
         return listOf(
             Video(
                 videoUrl = streamUrl,
@@ -249,32 +212,21 @@ abstract class NekoAnime : AniSource() {
         )
     }
 
-    // ============================== Helpers ================================
-private suspend fun fetchDocument(url: String): Document {
-    val request = Request.Builder().url(url).headers(htmlHeaders(url)).build()
-    return client.newCall(request).execute().use { response ->
-        Jsoup.parse(response.body?.string().orEmpty(), url)
-    }
-}
+    // ============================== Helpers ==============================
+    private suspend fun fetchDocument(url: String): Document =
+        client.get(url, htmlHeaders(url)).asJsoup()
 
-    private fun postMultipart(url: String, fields: Map<String, String>): String {
+    private suspend fun postMultipart(url: String, fields: Map<String, String>): Response {
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .apply { fields.forEach { (k, v) -> addFormDataPart(k, v) } }
             .build()
-        val requestHeaders = headers.newBuilder()
-            .set("X-Requested-With", "XMLHttpRequest")
-            .set("Referer", url)
-            .set("Origin", baseUrl)
-            .set("Accept", "application/json, text/javascript, */*; q=0.01")
-            .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .headers(requestHeaders)
-            .post(body)
-            .build()
-        return client.newCall(request).execute().use { it.body?.string().orEmpty() }
+        return client.post(url, ajaxHeaders(url), body)
+    }
+
+    private fun genreUrl(slug: String, page: Int): String = buildString {
+        append(baseUrl).append("/genre/").append(slug).append("/")
+        if (page > 1) append("$page/")
     }
 
     private fun Document.toHomePage(): AnimesPage {
@@ -325,13 +277,6 @@ private suspend fun fetchDocument(url: String): Document {
     companion object {
         private const val CDN_BASE = "https://cdn.nekoanime.mx/assets/images/videos/neko_"
         private val EPISODES_REGEX = Regex("""var\s+li\s*=\s*(\[.*]);""", RegexOption.DOT_MATCHES_ALL)
-    }
-
-    private class MemoryCookieJar : CookieJar {
-        private val store = mutableMapOf<String, List<Cookie>>()
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            store[url.host] = cookies
-        }
-        override fun loadForRequest(url: HttpUrl): List<Cookie> = store[url.host].orEmpty()
+        private val SLUG_REGEX = Regex("[^a-z0-9]+")
     }
 }
