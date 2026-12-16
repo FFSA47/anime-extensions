@@ -48,17 +48,14 @@ abstract class NekoAnime : AniSource() {
         .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
         .build()
 
-    // ============================== Popular ==============================
     override suspend fun getPopularAnime(page: Int): AnimesPage =
         fetchDocument(genreUrl("accion", page)).toResultsPage(page)
 
-    // =============================== Latest ==============================
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
         return fetchDocument("$baseUrl/").toHomePage()
     }
 
-    // =============================== Search ==============================
     override suspend fun getSearchAnime(
         page: Int,
         query: String,
@@ -79,7 +76,6 @@ abstract class NekoAnime : AniSource() {
 
     override fun getFilterList(): AnimeFilterList = AnimeFilterList(GenreFilter())
 
-    // =========================== Anime Details ===========================
     override suspend fun fetchAnimeUpdate(
         anime: SAnime,
         episodes: List<SEpisode>,
@@ -136,7 +132,6 @@ abstract class NekoAnime : AniSource() {
         }.sortedByDescending { it.episode_number }
     }
 
-    // ============================ Video Links =============================
     override suspend fun fetchHosterList(episode: SEpisode): List<Hoster> {
         val episodeUrl = "$baseUrl${episode.url}"
         val nekocode = fetchDocument(episodeUrl)
@@ -213,7 +208,6 @@ abstract class NekoAnime : AniSource() {
         )
     }
 
-    // ============================== Helpers ==============================
     private suspend fun fetchDocument(url: String): Document =
         client.get(url, htmlHeaders(url)).asJsoup()
 
