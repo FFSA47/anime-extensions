@@ -48,8 +48,7 @@ abstract class NekoAnime : AniSource() {
         .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
         .build()
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage =
-        fetchDocument(genreUrl("accion", page)).toResultsPage(page)
+    override suspend fun getPopularAnime(page: Int): AnimesPage = fetchDocument(genreUrl("accion", page)).toResultsPage(page)
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
@@ -208,8 +207,7 @@ abstract class NekoAnime : AniSource() {
         )
     }
 
-    private suspend fun fetchDocument(url: String): Document =
-        client.get(url, htmlHeaders(url)).asJsoup()
+    private suspend fun fetchDocument(url: String): Document = client.get(url, htmlHeaders(url)).asJsoup()
 
     private suspend fun postMultipart(url: String, fields: Map<String, String>): Response {
         val body = MultipartBody.Builder()
@@ -239,31 +237,31 @@ abstract class NekoAnime : AniSource() {
         return AnimesPage(animes, false)
     }
 
-private fun Document.toResultsPage(page: Int): AnimesPage {
-    val animes = select("div.search-page div.result-item article").map { article ->
-        SAnime.create().apply {
-            val link = article.selectFirst("div.image a[href]")
-                ?: article.selectFirst("a[href]")!!
-            setUrlWithoutDomain(link.absUrl("href"))
-            title = article.selectFirst("div.title a")?.text()
-                ?: article.selectFirst("div.title")?.text()
-                ?: link.text()
-            thumbnail_url = article.selectFirst("div.image img[src]")?.absUrl("src")
-            status = when {
-                article.selectFirst("span.st_finished") != null -> SAnime.COMPLETED
-                article.selectFirst("span.st_ongoing") != null -> SAnime.ONGOING
-                else -> SAnime.UNKNOWN
+    private fun Document.toResultsPage(page: Int): AnimesPage {
+        val animes = select("div.search-page div.result-item article").map { article ->
+            SAnime.create().apply {
+                val link = article.selectFirst("div.image a[href]")
+                    ?: article.selectFirst("a[href]")!!
+                setUrlWithoutDomain(link.absUrl("href"))
+                title = article.selectFirst("div.title a")?.text()
+                    ?: article.selectFirst("div.title")?.text()
+                    ?: link.text()
+                thumbnail_url = article.selectFirst("div.image img[src]")?.absUrl("src")
+                status = when {
+                    article.selectFirst("span.st_finished") != null -> SAnime.COMPLETED
+                    article.selectFirst("span.st_ongoing") != null -> SAnime.ONGOING
+                    else -> SAnime.UNKNOWN
+                }
             }
         }
+        // The site clamps out-of-range pages to the last one, so only continue
+        // when the pagination actually links to the next page number.
+        val hasNext = select("div.pagination a[href]").any { link ->
+            link.absUrl("href").toHttpUrlOrNull()
+                ?.pathSegments?.mapNotNull { it.toIntOrNull() }?.lastOrNull() == page + 1
+        }
+        return AnimesPage(animes, hasNext)
     }
-    // The site clamps out-of-range pages to the last one, so only continue
-    // when the pagination actually links to the next page number.
-    val hasNext = select("div.pagination a[href]").any { link ->
-        link.absUrl("href").toHttpUrlOrNull()
-            ?.pathSegments?.mapNotNull { it.toIntOrNull() }?.lastOrNull() == page + 1
-    }
-    return AnimesPage(animes, hasNext)
-}
 
     private fun parseStatus(value: String): Int {
         val s = value.lowercase()
