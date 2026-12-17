@@ -11,12 +11,12 @@ yuzono {
     libVersion = "16"
 
     source {
-        name = "AnimeJl"
+        name = "Animejl"
         lang = "es"
         baseUrl = "https://www.anime-jl.net"
     }
     source {
-        name = "HentaiJl"
+        name = "Hentaijl"
         lang = "es"
         baseUrl = "https://www.hentaijl.com"
     }
