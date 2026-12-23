@@ -54,9 +54,10 @@ internal val GENRES = listOf(
     "Supervivencia" to "survival",
 )
 
-class GenreFilter : AnimeFilter.Select<String>(
-    "Género",
-    GENRES.map { it.first }.toTypedArray(),
-) {
+class GenreFilter :
+    AnimeFilter.Select<String>(
+        "Género",
+        GENRES.map { it.first }.toTypedArray(),
+    ) {
     fun toSlug(): String = GENRES[state].second
 }
