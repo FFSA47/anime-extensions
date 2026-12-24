@@ -50,8 +50,7 @@ abstract class NekoAnime : AniSource() {
         .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
         .build()
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage =
-        fetchDocument(genreUrl("accion", page)).toResultsPage(page)
+    override suspend fun getPopularAnime(page: Int): AnimesPage = fetchDocument(genreUrl("accion", page)).toResultsPage(page)
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
@@ -216,8 +215,7 @@ abstract class NekoAnime : AniSource() {
         )
     }
 
-    private suspend fun fetchDocument(url: String): Document =
-        client.get(url, htmlHeaders(url)).asJsoup()
+    private suspend fun fetchDocument(url: String): Document = client.get(url, htmlHeaders(url)).asJsoup()
 
     private suspend fun postMultipart(url: String, fields: Map<String, String>): Response {
         val body = MultipartBody.Builder()
