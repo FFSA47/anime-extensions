@@ -15,9 +15,11 @@ import keiyoushi.source.AniSource
 import keiyoushi.source.model.SAnimeUpdate
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
-import keiyoushi.utils.stringOrNull
 import keiyoushi.utils.toJsonString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -48,7 +50,8 @@ abstract class NekoAnime : AniSource() {
         .set("Accept-Language", "es-MX,es;q=0.9,en;q=0.8")
         .build()
 
-    override suspend fun getPopularAnime(page: Int): AnimesPage = fetchDocument(genreUrl("accion", page)).toResultsPage(page)
+    override suspend fun getPopularAnime(page: Int): AnimesPage =
+        fetchDocument(genreUrl("accion", page)).toResultsPage(page)
 
     override suspend fun getLatestUpdates(page: Int): AnimesPage {
         if (page > 1) return AnimesPage(emptyList(), false)
@@ -124,9 +127,9 @@ abstract class NekoAnime : AniSource() {
         val slug = animeUrl.trimEnd('/')
         return arrayStr.parseAs<JsonArray>().mapNotNull { row ->
             val arr = row as? JsonArray ?: return@mapNotNull null
-            val numStr = arr.getOrNull(1)?.stringOrNull ?: return@mapNotNull null
+            val numStr = arr.getOrNull(1).safeStringOrNull() ?: return@mapNotNull null
             val num = numStr.toFloatOrNull() ?: return@mapNotNull null
-            val hash = arr.getOrNull(2)?.stringOrNull ?: return@mapNotNull null
+            val hash = arr.getOrNull(2).safeStringOrNull() ?: return@mapNotNull null
             SEpisode.create().apply {
                 url = "$slug/$numStr/"
                 name = "Episodio $numStr"
@@ -151,9 +154,9 @@ abstract class NekoAnime : AniSource() {
         val parsed = postMultipart(episodeUrl, fields).parseAs<FirstResponse>()
         return parsed.servers.parseAs<JsonArray>().mapNotNull { row ->
             val arr = row as? JsonArray ?: return@mapNotNull null
-            val name = arr.getOrNull(0)?.stringOrNull ?: return@mapNotNull null
-            val quality = arr.getOrNull(1)?.stringOrNull.orEmpty()
-            val srvid = arr.getOrNull(2)?.stringOrNull ?: return@mapNotNull null
+            val name = arr.getOrNull(0).safeStringOrNull() ?: return@mapNotNull null
+            val quality = arr.getOrNull(1).safeStringOrNull().orEmpty()
+            val srvid = arr.getOrNull(2).safeStringOrNull() ?: return@mapNotNull null
             val internal = HosterInternal(
                 episodeUrl = episode.url,
                 src = name,
@@ -213,7 +216,8 @@ abstract class NekoAnime : AniSource() {
         )
     }
 
-    private suspend fun fetchDocument(url: String): Document = client.get(url, htmlHeaders(url)).asJsoup()
+    private suspend fun fetchDocument(url: String): Document =
+        client.get(url, htmlHeaders(url)).asJsoup()
 
     private suspend fun postMultipart(url: String, fields: Map<String, String>): Response {
         val body = MultipartBody.Builder()
@@ -277,6 +281,9 @@ abstract class NekoAnime : AniSource() {
             else -> SAnime.UNKNOWN
         }
     }
+
+    // stringOrNull throws on non-primitive cells; skip malformed rows instead.
+    private fun JsonElement?.safeStringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
 
     companion object {
         private const val CDN_BASE = "https://cdn.nekoanime.mx/assets/images/videos/neko_"
